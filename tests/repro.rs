@@ -91,7 +91,7 @@ impl Sandbox {
         fs::create_dir_all(repo.join("src")).unwrap();
         fs::create_dir_all(&bin).unwrap();
 
-        git(&repo, &["init", "-q"]);
+        git(&repo, &["init", "-q", "-b", "main"]);
         commit_calc(&repo, base_faulty);
         commit_calc(&repo, head_faulty);
 
