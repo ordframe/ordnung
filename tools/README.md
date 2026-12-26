@@ -192,7 +192,7 @@ jobs:
     steps:
       # Only the helper tool from the trusted base commit; never check out the PR head.
       - name: Checkout trusted helper from base commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: tools

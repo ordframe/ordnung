@@ -13,6 +13,23 @@ The built-in checks run offline. No account, API key, Docker daemon or configura
 
 Download a binary from [GitHub Releases](https://github.com/ordframe/ordnung/releases), verify the archive against `SHA256SUMS`, extract it and put `ordnung` on your `PATH`. Use a recent Git with `--no-lazy-fetch` support for repository checks.
 
+| Platform | Archive suffix |
+| --- | --- |
+| Linux x86-64 (glibc) | `x86_64-unknown-linux-gnu.tar.gz` |
+| macOS Apple Silicon | `aarch64-apple-darwin.tar.gz` |
+| macOS Intel | `x86_64-apple-darwin.tar.gz` |
+| Windows x86-64 | `x86_64-pc-windows-msvc.zip` |
+
+For example, on **Linux x86-64** with the GitHub CLI installed:
+
+```sh
+gh release download v0.1.0 -R ordframe/ordnung -p '*x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS &&
+  tar -xzf ordnung-0.1.0-x86_64-unknown-linux-gnu.tar.gz ordnung &&
+  install -Dm755 ordnung "$HOME/.local/bin/ordnung"
+"$HOME/.local/bin/ordnung" --version
+```
+
 Or build from the tagged source with Rust 1.96 or newer and a C toolchain:
 
 ```sh
@@ -95,7 +112,7 @@ For a local pre-commit hook, add `ordnung check --staged --fail-on warning` to y
 
 ## GitHub Actions
 
-Save this as `.github/workflows/ordnung.yml`. The composite action builds the reviewer from its own release, not from the pull request. For production, replace both version tags with reviewed, full commit SHAs.
+Save this as `.github/workflows/ordnung.yml`. The composite action builds the reviewer from its own release, not from the pull request. For production, replace `v0.1.0` with the reviewed, full commit SHA.
 
 ```yaml
 name: Ordnung
@@ -107,7 +124,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false

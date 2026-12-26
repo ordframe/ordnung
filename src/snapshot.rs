@@ -399,7 +399,7 @@ fn write_archive(child: &mut Child, entries: &[Entry], limit: usize) -> Result<V
             .read_exact(&mut terminator)
             .context("failed to read blob terminator from git cat-file")?;
         ensure!(
-            terminator == [b'\n'],
+            terminator == *b"\n",
             "malformed git cat-file blob terminator"
         );
 
@@ -575,7 +575,9 @@ mod tests {
     fn decode_hex(value: &str) -> Vec<u8> {
         value
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect()
     }

@@ -1,20 +1,23 @@
 name: ordnung
-description: Prüft neue Zeilen in TypeScript, JavaScript, Rust und PHP
+description: Review added lines in TypeScript, JavaScript, Rust and PHP without sending code to an external service.
+branding:
+  icon: check-circle
+  color: blue
 inputs:
   base:
-    description: Git-Referenz des Zielbranches oder Basis-SHA
+    description: Target branch reference or base commit SHA
     required: true
   head:
-    description: Optionaler Commit-SHA des PR-Heads, gegen den Merge-Base und Policy geprüft werden
+    description: Pull request head SHA to review instead of the checked-out commit
     default: ''
   policy-ref:
-    description: Optionaler vertrauenswürdiger Commit-SHA für .ordnung.toml und ORDNUNG.md (Standard und nur zusammen mit base)
+    description: Trusted commit for .ordnung.toml and ORDNUNG.md (defaults to base)
     default: ''
   fail-on:
-    description: info, warning oder error
+    description: Severity threshold (info, warning or error)
     default: error
   repro:
-    description: Optionaler absoluter Pfad zur vertrauenswürdigen Testdefinition außerhalb des Checkouts
+    description: Absolute path to a trusted regression test definition outside the checkout
     default: ''
 runs:
   using: composite

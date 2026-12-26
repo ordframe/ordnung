@@ -1,0 +1,35 @@
+name: Incorrect review result
+description: Report a false positive, missed finding or incorrect line number.
+title: "[Review] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share only a minimal, redacted example. For a security vulnerability, [report privately](https://github.com/ordframe/ordnung/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version and environment
+      description: Include `ordnung --version`, `git --version`, OS, and whether this ran locally, on GitHub Actions or on GitLab CI.
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule ID
+      placeholder: js.no-debugger
+  - type: textarea
+    id: patch
+    attributes:
+      label: Minimal diff
+      description: Include a Git diff header and hunk header if possible. Remove secrets and private code.
+      render: diff
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: Include the command, relevant rule settings and reported line numbers.
+    validations:
+      required: true
