@@ -1,0 +1,419 @@
+name: Release
+
+# Veröffentlicht nur vorgebaute, geprüfte Binaries für strenge vX.Y.Z-Tags.
+# Build- und Verifikationsjobs haben ausschließlich Leserechte; nur der
+# abschließende Publish-Job nach allen Builds darf ein Release anlegen.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Tag und Version prüfen
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Tag-Format und Versionsübereinstimmung prüfen
+        id: version
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "::error::Release läuft nur für Tags, nicht für $REF_TYPE."
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "::error::Ausgecheckter Commit stimmt nicht mit dem Tag-Commit überein."
+            exit 1
+          fi
+          version="$(python3 - "$TAG" <<'PY'
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = sys.argv[1]
+          match = re.fullmatch(
+              r"v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))",
+              tag,
+          )
+          if not match:
+              sys.exit(f"Tag {tag!r} muss exakt dem Format vX.Y.Z folgen (ohne Vorab-/Build-Suffix).")
+          version = match.group(1)
+
+          package = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"]
+          if package.get("name") != "ordnung":
+              sys.exit(f"Unerwarteter Paketname in Cargo.toml: {package.get('name')!r}")
+          if package.get("version") != version:
+              sys.exit(
+                  f"Versionskonflikt: Tag {tag} verlangt {version}, "
+                  f"Cargo.toml enthält {package.get('version')!r}."
+              )
+
+          lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          root_entries = [
+              entry
+              for entry in lock.get("package", [])
+              if entry.get("name") == "ordnung" and "source" not in entry
+          ]
+          if len(root_entries) != 1 or root_entries[0].get("version") != version:
+              sys.exit(
+                  f"Versionskonflikt: Cargo.lock passt nicht zu ordnung {version}; "
+                  "bitte Cargo.lock mit Cargo.toml abgleichen."
+              )
+
+          for required in ("LICENSE", "README.md", "THIRD_PARTY_NOTICES.txt"):
+              path = Path(required)
+              if not path.is_file() or path.stat().st_size == 0:
+                  sys.exit(f"Pflichtdatei für das Release-Archiv fehlt oder ist leer: {required}")
+          print(version)
+          PY
+          )"
+          printf 'tag=%s\nversion=%s\n' "$TAG" "$version" >> "$GITHUB_OUTPUT"
+          echo "Tag $TAG und Cargo-Version $version stimmen überein."
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: validate
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            archive: tar.gz
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            archive: tar.gz
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            archive: tar.gz
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            archive: zip
+    steps:
+      - name: Repository auschecken
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Binary mit Rust 1.96.0 bauen (Mindestversion für Releases)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          RUST_TOOLCHAIN: "1.96.0"
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          rustc "+$RUST_TOOLCHAIN" --version
+          cargo "+$RUST_TOOLCHAIN" --version
+          cargo "+$RUST_TOOLCHAIN" build --locked --release --target "$TARGET"
+
+      - name: Unix-Archiv bauen und entpackt verifizieren
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="ordnung-${VERSION}-${TARGET}"
+          stage="dist/${name}"
+          archive="dist/${name}.tar.gz"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp "target/${TARGET}/release/ordnung" "$stage/ordnung"
+          chmod 0755 "$stage/ordnung"
+          docs=(LICENSE README.md THIRD_PARTY_NOTICES.txt)
+          cp "${docs[@]}" "$stage/"
+          tar -czf "$archive" -C "$stage" ordnung "${docs[@]}"
+
+          verify="$(mktemp -d)"
+          trap 'rm -rf "$verify"' EXIT
+          tar -xzf "$archive" -C "$verify"
+          members="$(tar -tzf "$archive" | LC_ALL=C sort)"
+          wanted_members="$(printf '%s\n' ordnung "${docs[@]}" | LC_ALL=C sort)"
+          if [[ "$members" != "$wanted_members" ]]; then
+            echo "::error::Unerwarteter Inhalt in $archive:"
+            printf '%s\n' "$members"
+            exit 1
+          fi
+          for doc in "${docs[@]}"; do
+            if ! cmp -s "$doc" "$verify/$doc"; then
+              echo "::error::$doc im Archiv weicht vom Repository ab."
+              exit 1
+            fi
+          done
+
+          binary="$verify/ordnung"
+          reported="$("$binary" --version)"
+          if [[ "$reported" != "ordnung ${VERSION}" ]]; then
+            echo "::error::Versionsausgabe '$reported' passt nicht zu 'ordnung ${VERSION}'."
+            exit 1
+          fi
+          "$binary" rules | grep -qx 'js.no-debugger'
+
+          set +e
+          report="$("$binary" check --diff examples/demo.diff --format json)"
+          status=$?
+          set -e
+          if [[ $status -ne 1 ]]; then
+            echo "::error::Demo-Prüfung lieferte Exit-Code $status statt 1."
+            exit 1
+          fi
+          printf '%s' "$report" | python3 -c '
+          import json
+          import sys
+
+          findings = json.load(sys.stdin)
+          assert isinstance(findings, list) and findings, "kein JSON-Befundbericht"
+          assert any(item.get("rule") == "js.no-debugger" for item in findings), "erwartete Regel fehlt"
+          '
+          echo "$name ist lauffähig."
+
+      - name: Windows-Archiv bauen und entpackt verifizieren
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $name = "ordnung-$env:VERSION-$env:TARGET"
+          $stage = Join-Path 'dist' $name
+          $archive = "dist/$name.zip"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $builtBinary = "target/$env:TARGET/release/ordnung.exe"
+          Copy-Item $builtBinary (Join-Path $stage 'ordnung.exe')
+          Copy-Item LICENSE, README.md, THIRD_PARTY_NOTICES.txt $stage
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -Force
+
+          $verify = Join-Path $env:RUNNER_TEMP "verify-$env:TARGET"
+          if (Test-Path $verify) { Remove-Item -Recurse -Force $verify }
+          Expand-Archive -Path $archive -DestinationPath $verify
+          $expectedFiles = @{
+            'ordnung.exe' = $builtBinary
+            'LICENSE' = 'LICENSE'
+            'README.md' = 'README.md'
+            'THIRD_PARTY_NOTICES.txt' = 'THIRD_PARTY_NOTICES.txt'
+          }
+          $expanded = @(Get-ChildItem -LiteralPath $verify -File)
+          if ($expanded.Count -ne $expectedFiles.Count) {
+            throw "Unerwarteter Inhalt in $archive`: $($expanded.Name -join ', ')"
+          }
+          foreach ($name in $expectedFiles.Keys) {
+            $file = Join-Path $verify $name
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Pflichtdatei fehlt im Archiv $archive`: $name"
+            }
+            $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            $expectedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $expectedFiles[$name]).Hash
+            if ($actualHash -ne $expectedHash) {
+              throw "Datei $name im Archiv $archive weicht vom Repository ab."
+            }
+          }
+          $binary = Join-Path $verify 'ordnung.exe'
+
+          $reported = & $binary --version
+          if ($LASTEXITCODE -ne 0 -or (($reported -join "`n").Trim() -ne "ordnung $env:VERSION")) {
+            throw "Versionsausgabe '$reported' passt nicht zu 'ordnung $env:VERSION' (Exit $LASTEXITCODE)."
+          }
+          $rules = & $binary rules
+          if ($LASTEXITCODE -ne 0 -or ($rules -notcontains 'js.no-debugger')) {
+            throw "Regelliste unvollständig (Exit $LASTEXITCODE)."
+          }
+
+          $report = & $binary check --diff examples/demo.diff --format json
+          $status = $LASTEXITCODE
+          if ($status -ne 1) {
+            throw "Demo-Prüfung lieferte Exit-Code $status statt 1."
+          }
+          $json = ($report -join "`n")
+          try {
+            $findings = @($json | ConvertFrom-Json)
+          } catch {
+            throw "Demo-Prüfung lieferte kein gültiges JSON: $_"
+          }
+          if ($findings.Count -gt 0 -and -not ($findings | Where-Object { $_.rule -eq 'js.no-debugger' })) {
+            throw "Erwartete Regel js.no-debugger fehlt im JSON-Bericht."
+          }
+          if ($findings.Count -eq 0) {
+            throw "Demo-Prüfung lieferte keine Befunde."
+          }
+          Write-Host "$name ist lauffähig."
+
+      - name: Geprüftes Archiv als Workflow-Artefakt ablegen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ordnung-${{ matrix.target }}
+          path: dist/ordnung-${{ needs.validate.outputs.version }}-${{ matrix.target }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  ci:
+    name: CI für denselben Commit
+    needs: validate
+    uses: ./.github/workflows/test.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: SHA256SUMS und GitHub Release veröffentlichen
+    needs:
+      - validate
+      - build
+      - ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Alle geprüften Archive herunterladen
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ordnung-*
+          path: dist
+          merge-multiple: true
+
+      - name: Prüfsummen bilden, Assets prüfen und Release veröffentlichen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          expected=(
+            "ordnung-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+            "ordnung-${VERSION}-aarch64-apple-darwin.tar.gz"
+            "ordnung-${VERSION}-x86_64-apple-darwin.tar.gz"
+            "ordnung-${VERSION}-x86_64-pc-windows-msvc.zip"
+          )
+
+          if [[ "$(find dist -mindepth 1 -maxdepth 1 | wc -l)" -ne "${#expected[@]}" ]]; then
+            echo "::error::Unerwarteter Inhalt in dist/:"
+            find dist -mindepth 1 -maxdepth 1 -print
+            exit 1
+          fi
+          actual="$(find dist -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)"
+          wanted="$(printf '%s\n' "${expected[@]}" | LC_ALL=C sort)"
+          if [[ "$actual" != "$wanted" ]]; then
+            echo "::error::Die erwarteten Archive fehlen oder weichen ab."
+            echo "Erwartet:"
+            printf '%s\n' "${expected[@]}"
+            echo "Gefunden:"
+            printf '%s\n' "$actual"
+            exit 1
+          fi
+
+          (
+            cd dist
+            sha256sum "${expected[@]}" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+
+          existing="$(gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" \
+            | jq -r --arg tag "$TAG" 'add | .[] | select(.tag_name == $tag) | "\(.tag_name) (draft=\(.draft))"')"
+          if [[ -n "$existing" ]]; then
+            echo "::error::Release für $TAG existiert bereits: $existing. Vorhandene Releases und Drafts werden nicht überschrieben; bitte manuell aufräumen."
+            exit 1
+          fi
+
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          # ordnung ${TAG}
+
+          Prebuilt binaries for ordnung ${VERSION}, built with Rust 1.96.0 and smoke-tested on GitHub Actions runners for each target.
+
+          ## Downloads
+
+          | Platform | Runner | Archive |
+          | --- | --- | --- |
+          | Linux x86_64 | \`ubuntu-24.04\` | \`ordnung-${VERSION}-x86_64-unknown-linux-gnu.tar.gz\` |
+          | macOS Apple Silicon | \`macos-15\` | \`ordnung-${VERSION}-aarch64-apple-darwin.tar.gz\` |
+          | macOS Intel | \`macos-15-intel\` | \`ordnung-${VERSION}-x86_64-apple-darwin.tar.gz\` |
+          | Windows x86_64 | \`windows-2025\` | \`ordnung-${VERSION}-x86_64-pc-windows-msvc.zip\` |
+
+          Every archive contains the \`ordnung\` binary (Windows: \`ordnung.exe\`), \`README.md\`, \`THIRD_PARTY_NOTICES.txt\` and the MIT \`LICENSE\`. Download \`SHA256SUMS\` as well.
+
+          ## Verify and install
+
+          1. Verify the downloaded archives against \`SHA256SUMS\`:
+             - Linux: \`sha256sum --check SHA256SUMS\`
+             - macOS: \`shasum -a 256 --check SHA256SUMS\`
+             - Windows (PowerShell): \`Get-FileHash -Algorithm SHA256 <archive>\` and compare the result with the matching line in \`SHA256SUMS\`.
+          2. Extract the archive for your platform.
+          3. Put \`ordnung\` (Windows: \`ordnung.exe\`) on your \`PATH\` and confirm the version: \`ordnung --version\` should print \`ordnung ${VERSION}\`.
+
+          Reviewing repositories requires a recent Git with \`--no-lazy-fetch\` support. The Linux binary is linked against the glibc from Ubuntu 24.04. The optional \`--repro\` mode additionally needs a running Docker daemon; \`--llm\` needs access to an OpenAI-compatible endpoint.
+
+          ## Quick start
+
+          Run your first review from the root of a Git repository:
+
+          \`\`\`sh
+          ordnung check --staged
+          \`\`\`
+
+          See the [quick start in the README](https://github.com/${GH_REPO}/blob/${TAG}/README.md#your-first-review) for a demo diff, output formats, configuration and CI integration. The README is also included in every archive.
+
+          **Checksums:** \`SHA256SUMS\` lists the SHA-256 digest of every release archive.
+          EOF
+
+          assets=(
+            "dist/ordnung-${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+            "dist/ordnung-${VERSION}-aarch64-apple-darwin.tar.gz"
+            "dist/ordnung-${VERSION}-x86_64-apple-darwin.tar.gz"
+            "dist/ordnung-${VERSION}-x86_64-pc-windows-msvc.zip"
+            "dist/SHA256SUMS"
+          )
+
+          gh release create "$TAG" \
+            --repo "$GH_REPO" \
+            --verify-tag \
+            --draft \
+            --title "ordnung $TAG" \
+            --notes-file "$notes"
+          gh release upload "$TAG" --repo "$GH_REPO" "${assets[@]}"
+
+          uploaded="$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets | length')"
+          if [[ "$uploaded" != "${#assets[@]}" ]]; then
+            echo "::error::Draft $TAG enthält $uploaded statt ${#assets[@]} Assets und bleibt unveröffentlicht."
+            exit 1
+          fi
+
+          gh release edit "$TAG" --repo "$GH_REPO" --draft=false
+          echo "Release $TAG mit ${#assets[@]} Assets veröffentlicht."
