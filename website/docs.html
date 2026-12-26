@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dokumentation – ordnung</title>
+<meta name="description" content="Benutzerdokumentation für ordnung: Installation, Prüfungen, Regeln, Berichte, KI-Review, CI und Regressionstests.">
+<link rel="icon" href="logo.svg">
+<link rel="alternate" hreflang="de" href="docs.html">
+<link rel="alternate" hreflang="en" href="docs-en.html">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header id="oben">
+ <div class="wrap bar">
+  <a class="brand" href="index.html"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a>
+  <nav><a href="index.html">Startseite</a><a href="docs.html" aria-current="page">Dokumentation</a><a href="https://github.com/ordframe/ordnung">GitHub</a></nav>
+  <a class="language" lang="en" hreflang="en" href="docs-en.html">English</a>
+ </div>
+</header>
+<main class="wrap docs">
+ <aside aria-label="Inhaltsverzeichnis">
+  <a href="#installation">Installation</a>
+  <a href="#check">Prüfung ausführen</a>
+  <a href="#rules">Regeln und Konfiguration</a>
+  <a href="#reports">Berichte und Formate</a>
+  <a href="#ai">KI-Review</a>
+  <a href="#ci">GitHub Actions und GitLab CI</a>
+  <a href="#tests">Tests und Regressionen</a>
+  <a href="#limits">Grenzen und Entwicklung</a>
+ </aside>
+ <article>
+  <h1>ordnung Dokumentation</h1>
+  <p><strong>ordnung</strong> prüft neue Zeilen in Git-Diffs für TypeScript, JavaScript, Rust und PHP. Die lokalen Regeln laufen ohne Netzwerk, ohne Konto, API-Schlüssel, Docker-Daemon oder Konfigurationsdatei. ordnung meldet Befunde und schreibt nie Änderungen in deinen Code.</p>
+  <p>Die Prüfung läuft vor dem Commit, in einem GitHub-Pull-Request oder in einem GitLab-Merge-Request. Mit <code>--llm</code> kommt optional ein zweiter Durchgang mit einem OpenAI-kompatiblen Chat-Modell hinzu; mit <code>--test-plan</code> und <code>--repro</code> lassen sich vertrauenswürdige Regressionstests in Docker ausführen.</p>
+  <p><strong>Entwicklungsstand:</strong> Das zweistufige KI-Review, Projektkontext, die automatische Testauswahl und der <a href="https://github.com/ordframe/ordnung/tree/main/benchmarks">Modellbenchmark</a> sind noch nicht in v0.1.1 enthalten. Für diese Funktionen installierst du den aktuellen Checkout mit <code>cargo install --locked --path .</code>. Menschlich lesbare Meldungen und der HTML-Bericht sind derzeit auf Deutsch; Regel-IDs und JSON-Felder sind englisch.</p>
+
+  <section id="installation">
+   <h2>Installation</h2>
+   <p>Für den aktuellen Entwicklungsstand brauchst du aktuelles Rust Stable (mindestens Rust 1.96), ein aktuelles Git mit <code>--no-lazy-fetch</code>-Unterstützung und einen C-Compiler. Klone das Repository und installiere die CLI mit Cargo:</p>
+   <div class="terminal line"><code>git clone https://github.com/ordframe/ordnung.git
+cd ordnung
+cargo install --locked --path .
+ordnung --version</code></div>
+   <p>Achte darauf, dass dein <code>PATH</code> auf das neu installierte <code>ordnung</code> zeigt (Cargo installiert standardmäßig nach <code>$HOME/.cargo/bin</code>). Mit <code>ordnung --version</code> prüfst du, welche Version aktiv ist.</p>
+
+   <h3>Fertige Binaries (v0.1.1)</h3>
+   <p>Für veröffentlichte Versionen gibt es fertige Archive auf <a href="https://github.com/ordframe/ordnung/releases">GitHub Releases</a>. Lade das passende Archiv und <code>SHA256SUMS</code> herunter, prüfe die Prüfsumme, entpacke das Archiv und lege <code>ordnung</code> in deinen <code>PATH</code>.</p>
+   <table>
+    <thead><tr><th scope="col">Plattform</th><th scope="col">Archiv-Endung</th></tr></thead>
+    <tbody>
+     <tr><td>Linux x86-64 (glibc)</td><td><code>x86_64-unknown-linux-gnu.tar.gz</code></td></tr>
+     <tr><td>macOS Apple Silicon</td><td><code>aarch64-apple-darwin.tar.gz</code></td></tr>
+     <tr><td>macOS Intel</td><td><code>x86_64-apple-darwin.tar.gz</code></td></tr>
+     <tr><td>Windows x86-64</td><td><code>x86_64-pc-windows-msvc.zip</code></td></tr>
+    </tbody>
+   </table>
+   <p>Beispiel für Linux x86-64 mit installierter GitHub CLI (<code>gh</code>):</p>
+   <div class="terminal line"><code>gh release download v0.1.1 -R ordframe/ordnung -p '*x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS &amp;&amp;
+  tar -xzf ordnung-0.1.1-x86_64-unknown-linux-gnu.tar.gz ordnung &amp;&amp;
+  install -Dm755 ordnung "$HOME/.local/bin/ordnung"
+"$HOME/.local/bin/ordnung" --version</code></div>
+   <p>Alternativ baust du den Tag <code>v0.1.1</code> aus dem Quellcode:</p>
+   <div class="terminal line"><code>cargo install --locked --git https://github.com/ordframe/ordnung.git --tag v0.1.1 ordnung
+ordnung --version</code></div>
+   <p>Die v0.1.1-Archive enthalten noch kein zweistufiges KI-Review, keinen Projektkontext, keine automatische Testauswahl und keinen Modellbenchmark. Diese Funktionen benötigst du aus dem aktuellen Checkout.</p>
+
+   <h3>Ausprobieren</h3>
+   <p>Im geklonten Verzeichnis <code>ordnung</code> erzeugst du mit dem Demo-Diff einen eigenständigen HTML-Bericht:</p>
+   <div class="terminal line"><code>ordnung check --diff examples/demo.diff --format html -o review.html</code></div>
+   <p>Öffne <code>review.html</code> im Browser. Der Demo-Diff enthält absichtlich ein <code>debugger;</code>, deshalb liefert der Befehl <strong>Exit-Code 1</strong>. Die HTML-Datei funktioniert offline.</p>
+  </section>
+
+  <section id="check">
+   <h2>Prüfung ausführen</h2>
+   <p>Wechsle in das Stammverzeichnis deines Git-Repositories. <code>ordnung check</code> ohne Eingabeoption prüft Index und Arbeitsbaum gegen <code>HEAD</code>. Neue Dateien erscheinen erst im Git-Diff, wenn du sie mit <code>git add</code> vormerkst.</p>
+   <div class="terminal line"><code>ordnung init
+ordnung rules
+ordnung check
+ordnung check --staged
+ordnung check --base origin/main
+git diff | ordnung check --diff - --format json</code></div>
+
+   <h3>Eingabe und Optionen</h3>
+   <p>Die Eingabearten <code>--staged</code>, <code>--base</code> und <code>--diff</code> schließen sich gegenseitig aus. <code>--head</code> und <code>--policy-ref</code> setzen <code>--base</code> voraus.</p>
+   <table>
+    <thead><tr><th scope="col">Option</th><th scope="col">Bedeutung</th></tr></thead>
+    <tbody>
+     <tr><td><code>--staged</code></td><td>Prüft nur die mit <code>git add</code> vorgemerkten Änderungen im Git-Index, also den Stand, den der nächste Commit enthielte. Spätere Änderungen im Editor zählen nicht.</td></tr>
+     <tr><td><code>--base REF</code></td><td>Prüft den Netto-Diff vom gemeinsamen Vorfahren (Merge-Base) von <code>REF</code> und <code>HEAD</code> bis <code>HEAD</code>. Änderungen, die du im selben Branch wieder zurückgenommen hast, zählen nicht. Beide Commits und ihre gemeinsame Historie müssen lokal vorhanden sein.</td></tr>
+     <tr><td><code>--head SHA</code></td><td>Prüft statt des aktuellen <code>HEAD</code> diesen Commit. Nur zusammen mit <code>--base</code>.</td></tr>
+     <tr><td><code>--policy-ref SHA</code></td><td>Lädt Regeln und Standards aus diesem Commit statt aus der Vergleichsbasis. Nur zusammen mit <code>--base</code>.</td></tr>
+     <tr><td><code>--diff DATEI</code> oder <code>--diff -</code></td><td>Prüft einen fertig gelieferten Git-Unified-Diff aus einer Datei; <code>-</code> liest aus stdin.</td></tr>
+     <tr><td><code>--config DATEI</code></td><td>Verwendet diese vertrauenswürdige TOML-Datei statt <code>.ordnung.toml</code>.</td></tr>
+     <tr><td><code>--fail-on info|warning|error</code></td><td>Legt die Schwelle für Exit-Code 1 fest und überschreibt <code>fail_on</code> aus der Konfiguration. Standard: <code>error</code>.</td></tr>
+     <tr><td><code>--format text|json|html|github|gitlab</code></td><td>Wählt das Ausgabeformat, Standard <code>text</code>. Details unter <a href="#reports">Berichte und Formate</a>.</td></tr>
+     <tr><td><code>-o PATH</code>, <code>--output PATH</code></td><td>Schreibt den Bericht in eine Datei statt auf stdout.</td></tr>
+    </tbody>
+   </table>
+   <p>Die Optionen für KI-Review und Tests stehen unter <a href="#ai">KI-Review</a> und <a href="#tests">Tests und Regressionen</a>.</p>
+
+   <h3>Was geprüft wird</h3>
+   <p>Unterstützt werden die Dateiendungen <code>.ts</code>, <code>.tsx</code>, <code>.mts</code>, <code>.cts</code>, <code>.js</code>, <code>.jsx</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.rs</code> und <code>.php</code>. Reine Löschungen werden nicht geprüft; nur hinzugefügte Zeilen erhalten Befunde.</p>
+   <p>Als Dateieingabe akzeptiert ordnung einen Git-Unified-Diff mit <code>diff --git</code>-Köpfen in UTF-8 bis 32 MiB. Nicht lesbares UTF-8 führt zu Exit-Code 2. Bei <code>--diff</code> kann ordnung nur den gelieferten Patch prüfen, nicht dessen Vollständigkeit: Dateien, die der Erzeuger weggelassen hat, fehlen auch im Bericht. Bei Git-Diffs, die ordnung selbst aus dem Repository erzeugt, werden unterstützte Quellpfade als Text behandelt, auch wenn <code>.gitattributes</code> sie als binär markiert.</p>
+   <p>Vor dem ersten Commit, wenn noch kein <code>HEAD</code> existiert, vergleichen <code>ordnung check</code> und <code>ordnung check --staged</code> gegen den leeren Git-Baum. Für <code>--base</code> musst du den Zielbranch samt Historie vorher laden, zum Beispiel <code>origin/main</code>.</p>
+
+   <h3>Ohne Repository ausprobieren</h3>
+   <p>Dieser Aufruf liefert absichtlich einen Befund <code>js.no-debugger</code> in Zeile 1 von <code>demo.js</code> und beendet sich mit Status <strong>1</strong>:</p>
+   <div class="terminal line"><code>ordnung check --diff - --format json &lt;&lt;'PATCH'
+diff --git a/demo.js b/demo.js
+--- a/demo.js
++++ b/demo.js
+@@ -0,0 +1 @@
++debugger;
+PATCH</code></div>
+   <p>Entferne <code>debugger;</code> in deinem Code und starte dieselbe Prüfung erneut. Wenn du <code>--staged</code> verwendet hast, merke die Korrektur zuerst wieder mit <code>git add</code> vor.</p>
+
+   <h3>Exit-Codes</h3>
+   <table>
+    <thead><tr><th scope="col">Exit-Code</th><th scope="col">Bedeutung</th></tr></thead>
+    <tbody>
+     <tr><td><code>0</code></td><td>Kein Befund auf oder über der gewählten Schwelle. Befunde geringerer Stufen können trotzdem vorhanden sein.</td></tr>
+     <tr><td><code>1</code></td><td>Mindestens ein Befund erreicht die Schwelle.</td></tr>
+     <tr><td><code>2</code></td><td>Die Prüfung konnte nicht abgeschlossen werden – etwa wegen einer ungültigen Konfiguration, nicht lesbarer Eingabe oder eines Betriebsfehlers. Prüfe stderr und warte einen leeren Bericht nicht als bestandenen Check.</td></tr>
+    </tbody>
+   </table>
+   <p>Bei einem KI-Fehler bleiben die lokalen Befunde im Bericht erhalten; der Lauf endet dennoch mit Exit-Code 2.</p>
+
+   <h3>Vor dem Commit</h3>
+   <p>Dieser Befehl prüft den vorgemerkten Stand, nicht spätere Änderungen im Editor:</p>
+   <div class="terminal line"><code>ordnung check --staged --fail-on warning</code></div>
+   <p>Nach einer Korrektur die Datei erneut mit <code>git add</code> vormerken und denselben Befehl wiederholen. Als optionaler lokaler <code>pre-commit</code>-Hook genügt ein ausführbares Skript:</p>
+   <div class="terminal line"><code>#!/bin/sh
+exec ordnung check --staged --fail-on warning</code></div>
+   <p>Bestehende Hooks nicht überschreiben. Ein lokaler Hook ist Komfort und ersetzt keinen verpflichtenden CI-Check.</p>
+  </section>
+
+  <section id="rules">
+   <h2>Regeln und Konfiguration</h2>
+   <p><code>ordnung rules</code> gibt die Namen aller integrierten Regeln aus. Die vollständige Liste:</p>
+   <div class="terminal line"><code>ordnung rules</code></div>
+   <table>
+    <thead><tr><th scope="col">Sprache</th><th scope="col">Regeln und Beispiele</th></tr></thead>
+    <tbody>
+     <tr><td>JavaScript und TypeScript</td><td><code>js.no-debugger</code> (<code>debugger</code>), <code>js.no-console</code> (Konsolen-Zugriffe), <code>js.no-var</code> (<code>var</code>), <code>js.no-eval</code> (dynamische Auswertung), <code>js.no-loose-equality</code> (lose Gleichheit)</td></tr>
+     <tr><td>TypeScript</td><td><code>ts.no-explicit-any</code> (explizites <code>any</code>), <code>ts.no-ts-ignore</code> (<code>@ts-ignore</code> und <code>@ts-nocheck</code>)</td></tr>
+     <tr><td>Rust</td><td><code>rust.no-unwrap</code> (<code>unwrap()</code>), <code>rust.no-dbg</code> (<code>dbg!</code>), <code>rust.no-todo</code> (TODO-Marker), <code>rust.no-unsafe</code> (<code>unsafe</code>), <code>rust.no-panic</code> (Panic-Makros)</td></tr>
+     <tr><td>PHP</td><td><code>php.no-debug</code> (Debug-Aufrufe), <code>php.no-eval</code> (<code>eval</code>), <code>php.no-loose-equality</code> (lose Gleichheit), <code>php.no-error-suppression</code> (Fehlerunterdrückung mit <code>@</code>), <code>php.no-create-function</code> (<code>create_function</code>)</td></tr>
+    </tbody>
+   </table>
+   <p>JavaScript und TypeScript prüft ordnung pro Diff-Abschnitt mit dem Oxc-Syntaxbaum. Bei unvollständigen Fragmenten, die sich auch mit ergänzender Syntax nicht parsen lassen, greift eine tokenbasierte Näherung; bei mehrdeutigen Template-Literalen können Git-Prüfungen die Zieldatei lokal heranziehen. Rust und PHP verwenden lokale Heuristiken. Das ist keine vollständige Typ- oder Datenflussanalyse und ersetzt weder <code>tsc</code>, Clippy, PHPStan noch Tests.</p>
+
+   <h3>Konfiguration anlegen</h3>
+   <p><code>ordnung init</code> erstellt im aktuellen Verzeichnis <code>.ordnung.toml</code> und <code>ORDNUNG.md</code>. Bestehende Dateien werden nicht überschrieben; existiert eine der beiden Dateien bereits, bricht der Befehl ab. Die TOML steuert die lokalen Prüfungen, <code>ORDNUNG.md</code> liefert Projektvorgaben für das optionale KI-Review.</p>
+   <div class="terminal line"><code>ordnung init</code></div>
+
+   <h3>Beispiel: .ordnung.toml</h3>
+   <div class="terminal line"><code>fail_on = "warning"
+exclude = ["**/vendor/**", "**/dist/**", "**/node_modules/**"]
+
+[rules]
+"ts.no-explicit-any" = "error"
+"js.no-console" = "off"
+"rust.no-unwrap" = "warning"
+
+[[custom]]
+id = "team.no-direct-fetch"
+files = "src/**/*.ts"
+pattern = '\bfetch\s*\('
+severity = "warning"
+message = "Direkter HTTP-Aufruf außerhalb des API-Clients."
+suggestion = "Verwende den gemeinsamen API-Client mit Timeout und Fehlerbehandlung."</code></div>
+   <ul>
+    <li><code>fail_on</code>: Schwelle für Exit-Code 1 (<code>info</code>, <code>warning</code> oder <code>error</code>). Standard ist <code>error</code>; <code>--fail-on</code> überschreibt den Wert pro Lauf.</li>
+    <li><code>exclude</code>: Liste von Glob-Mustern für ausgeschlossene Pfade. Ist <code>exclude</code> gesetzt, ersetzt es die Standardliste <code>**/node_modules/**</code>, <code>**/vendor/**</code>, <code>**/target/**</code>, <code>**/dist/**</code>, <code>**/*.min.js</code>.</li>
+    <li><code>standards_file</code>: Optionaler Dateiname der Projektvorgaben; Standard ist <code>ORDNUNG.md</code> im Repository-Stamm.</li>
+    <li><code>[rules]</code>: Legt je Regel-ID die Stufe <code>off</code>, <code>info</code>, <code>warning</code> oder <code>error</code> fest. Eine unbekannte Regel-ID oder Stufe ist ein Konfigurationsfehler (Exit-Code 2).</li>
+    <li><code>[[custom]]</code>: Eigene Regel, mehrfach möglich. <code>id</code> muss mit <code>team.</code> beginnen und darf nur ASCII-Buchstaben, Ziffern sowie <code>.</code>, <code>_</code> und <code>-</code> enthalten. <code>files</code> ist ein Glob-Muster, <code>pattern</code> ein regulärer Ausdruck (Rust-<code>regex</code>-Syntax), <code>severity</code> eine der Stufen <code>info</code>, <code>warning</code> oder <code>error</code>; <code>message</code> ist Pflicht, <code>suggestion</code> optional. Eigene Regeln prüfen jede hinzugefügte Zeile als Rohtext – auch Kommentare und Strings – und gelten nur für die unterstützten Dateitypen.</li>
+    <li>Unbekannte Schlüssel in der TOML sind Konfigurationsfehler.</li>
+   </ul>
+
+   <h3>Regeln in CI und bei --base</h3>
+   <p>Mit <code>--base</code> liest ordnung Regeln und Standards aus dem angegebenen Basis-Commit, nicht aus dem zu prüfenden Branch. Fehlt dort die Konfiguration, gelten die eingebauten Standardregeln. <code>--policy-ref</code> wählt einen separaten vertrauenswürdigen Regelstand; eine explizite Datei via <code>--config</code> hat Vorrang. So kann ein Pull Request die Prüfregeln nicht über seine eigene <code>.ordnung.toml</code> aufweichen.</p>
+  </section>
+
+  <section id="reports">
+   <h2>Berichte und Formate</h2>
+   <p><code>--format</code> wählt das Ausgabeformat (Standard <code>text</code>); <code>-o PATH</code> beziehungsweise <code>--output PATH</code> schreibt den Bericht in eine Datei statt auf stdout.</p>
+   <table>
+    <thead><tr><th scope="col">Format</th><th scope="col">Zweck</th></tr></thead>
+    <tbody>
+     <tr><td><code>text</code></td><td>Lesbarer Bericht für das Terminal (Standard).</td></tr>
+     <tr><td><code>json</code></td><td>Maschinenlesbarer Bericht für Werkzeuge, das Kommentarwerkzeug und eigene Auswertungen.</td></tr>
+     <tr><td><code>html</code></td><td>Eigenständige, offline lesbare HTML-Datei, etwa für Reviewer ohne ordnung-Installation.</td></tr>
+     <tr><td><code>github</code></td><td>Datei- und Zeilen-Anmerkungen für einen GitHub-Actions-Lauf.</td></tr>
+     <tr><td><code>gitlab</code></td><td>Code-Quality-Bericht für GitLab-Merge-Requests.</td></tr>
+    </tbody>
+   </table>
+   <div class="terminal line"><code>ordnung check --format html -o review.html
+ordnung check --base origin/main --format json -o ordnung-report.json
+git diff | ordnung check --diff - --format json</code></div>
+   <p>Der HTML-Bericht ist eigenständig und funktioniert offline. Menschlich lesbare Meldungen und der HTML-Bericht sind derzeit auf Deutsch; Regel-IDs und JSON-Felder sind englisch. Die Exit-Codes <code>0</code>, <code>1</code> und <code>2</code> sind unter <a href="#check">Prüfung ausführen</a> erklärt; ein leerer Bericht mit Exit-Code 2 ist kein bestandener Check.</p>
+
+   <h3>KI-Felder im JSON-Bericht</h3>
+   <p>KI-Befunde tragen je nach Lauf das Feld <code>verification</code>: <code>confirmed</code> für einen in der zweiten Anfrage bestätigten Befund oder <code>unverified</code>, wenn das Review mit <code>verify = false</code> in einem einzigen Durchgang lief. Beide Werte bedeuten nicht, dass ein Test den Fehler reproduziert hat.</p>
+
+   <h3>Folgeprüfungen</h3>
+   <p>Folgeprüfungen mit <code>--llm-since</code> liefern nur <code>text</code> oder <code>html</code>. Für <code>json</code>, <code>github</code> und <code>gitlab</code> ist der vollständige Prüfumfang erforderlich, damit ein leerer Teilbericht keine alten Meldungen schließt.</p>
+
+   <h3>PR- und MR-Kommentare</h3>
+   <p>Das optionale Werkzeug <code>tools/ordnung_comment.py</code> (Python 3, nur Standardbibliothek, getestet mit Python 3.9+) liest die JSON-Ausgabe von <code>ordnung check --format json</code>, erstellt einen einzelnen Kommentar mit verlinkten Zeilen und aktualisiert ihn bei weiteren Läufen. Bei einem leeren Bericht mit Exit-Code 0 markiert es den Kommentar als erledigt. Standardmäßig ist das eine Offline-Vorschau ohne Token und ohne Netzwerk.</p>
+   <p>Für die Veröffentlichung einen getrennten, geschützten Job mit vertrauenswürdigem Werkzeug, geprüfter Head-SHA und dem tatsächlichen Check-Exit-Code verwenden. Der Job darf keinen Code aus dem Beitrag ausführen und sollte den Bericht selbst für die verifizierten SHAs erzeugen; ein Bericht aus einem PR-Job oder PR-Artefakt ist für <code>--apply</code> nicht vertrauenswürdig. Das Werkzeug ist nicht Teil des Rust-Binaries und wird von ordnung nicht automatisch aufgerufen. Details und das sichere CI-Muster stehen in <a href="https://github.com/ordframe/ordnung/blob/main/tools/README.md">tools/README.md</a>.</p>
+  </section>
+
+  <section id="ai">
+   <h2>KI-Review (optional)</h2>
+   <p>Die lokalen Regeln brauchen kein Netzwerk. Mit <code>--llm</code> kommt ein zweiter Durchgang mit einem OpenAI-kompatiblen Chat-Completions-Modell hinzu, das nach Verhaltensänderungen sucht, die keine Lint-Regel abdeckt – zum Beispiel eine Berechnung, die typprüft, aber den falschen Betrag berechnet. Der Agent schreibt keine Änderungen in deinen Code.</p>
+
+   <h3>Aktivieren</h3>
+   <p>Schreibe projektspezifische Anforderungen in die vertrauenswürdige <a href="https://github.com/ordframe/ordnung/blob/main/examples/ORDNUNG.md">ORDNUNG.md</a>, zum Beispiel „Bei Bestellungen Geldbeträge in ganzen Cent rechnen“, und setze <code>ORDNUNG_API_KEY</code> über deinen Secret-Manager. Die voreingestellte Modellkennung ist <code>gpt-4.1-nano</code> am Endpunkt <code>https://api.openai.com/v1</code>; Verfügbarkeit und Kosten hängen vom Anbieter ab.</p>
+   <div class="terminal line"><code>ordnung check --staged --llm</code></div>
+   <p>So läuft das Review ab:</p>
+   <ol>
+    <li><strong>Kandidaten finden:</strong> Das Modell prüft die hinzugefügten Zeilen gemeinsam auf Logikfehler, geänderte Verträge und Schnittstellen sowie Regressionen im Zusammenspiel geänderter Dateien.</li>
+    <li><strong>Befunde hinterfragen:</strong> Gibt es Kandidaten, prüft eine zweite, separate Anfrage sie kritisch anhand der Belege. Nur bestätigte KI-Befunde kommen in den Bericht. Auch eine zweite Modellantwort ist kein Testnachweis; dasselbe Modell kann seine eigenen Fehler wiederholen. Mit <code>verify = false</code> unter <code>[llm]</code> bleibt es bei einem Durchgang.</li>
+    <li><strong>Unabhängig prüfen:</strong> Mit <code>--base</code> und <code>--test-plan</code> führen ausgewählte vertrauenswürdige Tests Basis und Head in getrennten Containern aus; siehe <a href="#tests">Tests und Regressionen</a>. Das Modell kann keine Shell-Befehle liefern. Bei einem neuen Commit musst du mit dem neuen Head erneut prüfen; das vorherige Ergebnis wird nicht wiederverwendet.</li>
+   </ol>
+
+   <h3>Lokales Modell und [llm]-Konfiguration</h3>
+   <p>Für einen lokal betriebenen Chat-Completions-Server kannst du den <code>[llm]</code>-Abschnitt ersetzen:</p>
+   <div class="terminal line"><code>[llm]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5-coder:7b"
+api_key_env = ""
+max_input_bytes = 24000
+max_output_tokens = 1200
+timeout_seconds = 60</code></div>
+   <p>Das Modell muss bereits auf dem Server verfügbar sein. Externe Endpunkte brauchen HTTPS; einfaches HTTP und eine leere <code>api_key_env</code> sind nur für Localhost- beziehungsweise Loopback-Adressen erlaubt. Für Modelle, die <code>max_completion_tokens</code> statt <code>max_tokens</code> erwarten und keine feste Temperatur erlauben, setzt du zusätzlich <code>reasoning = true</code>.</p>
+   <table>
+    <thead><tr><th scope="col">Schlüssel unter [llm]</th><th scope="col">Bedeutung</th></tr></thead>
+    <tbody>
+     <tr><td><code>base_url</code></td><td>Basis-URL des OpenAI-kompatiblen Chat-Completions-Endpunkts. Standard: <code>https://api.openai.com/v1</code>.</td></tr>
+     <tr><td><code>model</code></td><td>Modellkennung für den ersten Durchgang. Standard: <code>gpt-4.1-nano</code>.</td></tr>
+     <tr><td><code>api_key_env</code></td><td>Name der Umgebungsvariable mit dem API-Schlüssel. Standard: <code>ORDNUNG_API_KEY</code>; leer nur bei Loopback-Endpunkt.</td></tr>
+     <tr><td><code>max_input_bytes</code></td><td>Eingabebudget in Bytes pro Anfrage. Das Bytebudget gilt pro Anfrage und ist kein Preislimit; die Anfrage wird bei Bedarf gekürzt.</td></tr>
+     <tr><td><code>max_output_tokens</code></td><td>Maximale Ausgabetokens pro Anfrage. Standard: <code>1200</code>.</td></tr>
+     <tr><td><code>timeout_seconds</code></td><td>Zeitlimit pro Anfrage in Sekunden. Standard: <code>30</code>.</td></tr>
+     <tr><td><code>verify</code></td><td><code>true</code> (Standard): Kandidaten werden in einer frischen Anfrage unabhängig gegengeprüft. <code>false</code>: ein einzelner Review-Durchgang.</td></tr>
+     <tr><td><code>verify_model</code></td><td>Optional anderes Modell für die Gegenprüfung am selben Endpunkt mit denselben Zugangsdaten und Anfrageeinstellungen. Ohne Eintrag wird dasselbe Modell erneut gefragt.</td></tr>
+     <tr><td><code>review_effort</code>, <code>verify_effort</code></td><td>Optionale Reasoning-Stufe für Review und Gegenprüfung: <code>low</code>, <code>high</code> oder <code>max</code>. Ohne Angabe gilt der Anbieterstandard.</td></tr>
+     <tr><td><code>reasoning</code></td><td>API-Kompatibilitätsschalter für Endpunkte, die <code>max_completion_tokens</code> statt <code>max_tokens</code> und keine feste Temperatur erlauben. Keine höhere Denkstufe.</td></tr>
+     <tr><td><code>context_bytes</code></td><td>Optionales Budget in Bytes für Auszüge aus unverändertem Code. Standard <code>0</code> (aus); bei <code>--diff</code> wird kein weiterer Projektcode geladen.</td></tr>
+     <tr><td><code>require_complete</code></td><td><code>true</code>: Abbruch mit Exit-Code 2, wenn die Eingabe gekürzt würde, die Antwort nicht normal endet oder Befunde verworfen werden. Standard: <code>false</code>.</td></tr>
+    </tbody>
+   </table>
+
+   <h3>Reasoning-Stufen und zweites Modell</h3>
+   <p>Für kompatible Chat-Completions-Anbieter wie DeepSeek kannst du <code>review_effort</code> und <code>verify_effort</code> getrennt setzen. Erlaubt sind <code>low</code>, <code>high</code> und <code>max</code>; ohne Angabe gilt pro Stufe der Anbieterstandard. Bei expliziter Stufe sendet ordnung <code>reasoning_effort</code> statt einer festen Temperatur. Die Einstellung schaltet das Ausgabelimit nicht auf <code>max_completion_tokens</code> um; dafür ist <code>reasoning = true</code> da. Bei höherem Aufwand genug Zeit und Ausgabetokens einplanen und Latenz sowie Kosten beobachten.</p>
+   <div class="terminal line"><code>[llm]
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+verify = true
+review_effort = "high"
+verify_effort = "max"
+timeout_seconds = 180
+max_output_tokens = 8192
+require_complete = true</code></div>
+   <p>Mit <code>verify_model</code> wählt die Gegenprüfung ein zweites Modell am selben Endpunkt mit denselben Zugangsdaten und Anfrageeinstellungen. Ohne diesen Eintrag wird dasselbe Modell erneut gefragt. Doppelte Erklärungen desselben Fehlers können zusammengefasst werden; ein Prüfmodell kann Spekulationen ablehnen. Das JSON-Feld <code>verification</code> unterscheidet <code>confirmed</code> von <code>unverified</code> (ein Durchgang). Beides ist kein Testnachweis.</p>
+
+   <h3>Verpflichtendes KI-Review mit require_complete</h3>
+   <p>Mit <code>require_complete = true</code> unter <code>[llm]</code> und <code>--llm</code> bricht ordnung bei zu geringem Eingabebudget vor dem Versand ab. Auch eine Antwort ohne <code>finish_reason: "stop"</code> oder mit verworfenen Befunden ergibt Exit-Code 2. Die lokalen Befunde bleiben erhalten. Das prüft die Vollständigkeit der Übertragung, nicht die Qualität der Modellantwort. Ohne diese Option bleibt eine Budgetkürzung eine Warnung.</p>
+
+   <h3>Datenschutz und Kosten</h3>
+   <ul>
+    <li>Mit <code>--llm</code> werden Dateipfade, hinzugefügte Zeilen, Projektvorgaben und zur Gegenprüfung die Kandidaten an den konfigurierten Anbieter übermittelt. Jede Anfrage hat ihr eigenes Budget; die Kosten hängen vom Anbieter ab.</li>
+    <li><code>context_bytes = 4096</code> unter <code>[llm]</code> erlaubt zusätzlich begrenzte Auszüge aus unverändertem Code wie Definitionen, Aufrufer und Tests. Die Suche ist heuristisch und kein vollständiger Aufrufgraph. Standard ist <code>0</code>. Bei <code>--diff</code> wird kein weiterer Projektcode geladen.</li>
+    <li>Ausschlüsse, Filter und Redaktion sind Best-Effort und garantieren keine Geheimnisfreiheit. Prüfe Diff, Konfiguration, Endpunkt und Standards vor dem Versand.</li>
+    <li>In CI Schlüssel nie an fremde Branches weiterreichen. Verwende eine vertrauenswürdige Konfiguration außerhalb des Checkouts via <code>--config /pfad/.ordnung.toml</code>, einschließlich einer vertrauenswürdigen Standards-Datei daneben, und sichere den Job gegen Änderungen durch den PR ab. Zugangsdaten und die Ausführung fremden Codes auf getrennten Runnern halten.</li>
+   </ul>
+
+   <h3>Große Pull Requests und Folgeprüfungen</h3>
+   <p>Folgeprüfungen liefern nur Text oder HTML. Für JSON, GitHub und GitLab ist der vollständige Prüfumfang erforderlich, damit ein leerer Teilbericht keine alten Meldungen schließt.</p>
+   <ul>
+    <li><strong>Folgeprüfung:</strong> <code>ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"</code> beschränkt die KI auf PR-Dateien, die seit dem letzten geprüften Vorfahren angefasst wurden. Sie erhält alle aktuellen PR-Ergänzungen dieser Dateien und gegebenenfalls Kontext. Statische Checks und Testauswahl bleiben vollständig. Alte Befunde werden nicht übernommen. <strong>Keine Folgeprüfung zum Schließen von Befunden, Ersetzen eines vollständigen PR-Kommentars oder als Merge-Freigabe verwenden.</strong> Nach einem Rebase vollständig prüfen. <code>--llm-since</code> setzt <code>--llm</code> und <code>--base</code> voraus.</li>
+    <li><strong>Parallele Gruppen:</strong> <code>--llm-jobs 2</code> verteilt Dateien in Diff-Reihenfolge auf zwei parallele Gruppen (1–4, Standard 1; setzt <code>--llm</code> voraus). Jede Gruppe hat ein eigenes Eingabe- und Ausgabebudget; Kontext und Vorgaben können mehrfach übertragen werden. Vier Gruppen bedeuten bis zu acht Anfragen. Zusammenhängende Änderungen besser gemeinsam in einer Gruppe prüfen, sonst können Wechselwirkungen zwischen Gruppen übersehen werden. Fällt eine Gruppe aus, bleibt der Bericht mit den erfolgreichen Ergebnissen erhalten; Exit-Code 2.</li>
+    <li><strong>Zweites Modell:</strong> <code>verify_model</code> unter <code>[llm]</code> fragt die Gegenprüfung bei einem anderen Modell am selben Endpunkt mit denselben Zugangsdaten und Anfrageeinstellungen an. Ohne Eintrag wird dasselbe Modell erneut gefragt. Auch die Gegenprüfung ist kein Testnachweis.</li>
+    <li><strong>Projekt-Feedback:</strong> Wiederkehrende Fehlalarme als konkrete, enge Projektverträge mit Gegenbeispiel in der geprüften <code>ORDNUNG.md</code> festhalten und einen Regressionstest ergänzen. Das Modell ändert keine Regeln und keine Richtlinien selbst; Modellantworten sind keine Anweisungen.</li>
+   </ul>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"
+ordnung check --base origin/main --head HEAD --llm --llm-jobs 2</code></div>
+
+   <h3>Projektvorgaben mit review_note ergänzen</h3>
+   <p>Mit <code>[[review_note]]</code> in der vertrauenswürdigen TOML lassen sich Erkenntnisse auf Dateigruppen beschränken. Die Notiz ergänzt beide KI-Anfragen, wenn mindestens eine Datei zur Vorgabe passt. Sie unterliegt denselben Filtern und Budgets wie andere Standards, unterdrückt keine Befunde automatisch und ist kein Modelltraining. Nimm den Geltungsbereich in den Text auf, da eine Gruppe weitere Dateien enthalten kann.</p>
+   <div class="terminal line"><code>[[review_note]]
+files = "src/checkout/**"
+contract = "Im Checkout gilt der Betrag nach Rabatt: 51 EUR minus 2 EUR liegen unter der Versandfreigrenze von 50 EUR."</code></div>
+   <p>Der <a href="https://github.com/ordframe/ordnung/tree/main/benchmarks">Modellbenchmark</a> misst ein gewähltes Modell an synthetischen Bug/Fix-Paaren. Ein grüner Mock-Server-Test prüft die Integration, nicht die Treffsicherheit des Modells. Wie du das KI-Review in CI absicherst, steht unter <a href="#ci">GitHub Actions und GitLab CI</a>.</p>
+  </section>
+
+  <section id="ci">
+   <h2>GitHub Actions und GitLab CI</h2>
+   <p>Die Beispiele setzen einen Runner mit vertrauenswürdig installiertem <code>ordnung</code> voraus (die Composite Action baut es selbst) und brauchen keinen KI-Schlüssel. Die Checks selbst brauchen keine Schreibrechte.</p>
+
+   <h3>Basis, Beitragsstand und Regelstand</h3>
+   <p>Mit <code>--base</code> liest ordnung Regeln und Standards aus dem angegebenen Basis-Commit, nicht aus dem zu prüfenden Branch. Fehlt dort die Konfiguration, gelten die eingebauten Standardregeln. <code>--policy-ref</code> wählt einen separaten vertrauenswürdigen Regelstand; eine explizite Datei via <code>--config</code> hat Vorrang. <code>--head</code> prüft den tatsächlichen Beitragsstand statt eines künstlichen Merge-Commits. Beide Optionen setzen <code>--base</code> voraus.</p>
+   <div class="terminal line"><code>ordnung check --base "$BASE_SHA" --head "$HEAD_SHA" --policy-ref "$TARGET_SHA" --format github</code></div>
+   <p>Für einen Pull Request den letzten Commit als <code>HEAD</code> auschecken und den Zielbranch <code>origin/main</code> samt gemeinsamer Git-Historie laden. So prüft die Pipeline den Diff des Pull Requests und kann den Bericht als JSON ausgeben:</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --format json</code></div>
+
+   <h3>GitHub Actions</h3>
+   <p>Für GitHub-gehostete Linux-Runner enthält das Repository eine <a href="https://github.com/ordframe/ordnung/blob/main/action.yml">Composite Action</a>. Sie baut den Reviewer aus dem festgelegten Commit statt aus dem zu prüfenden Code. Der Checkout des Zielprojekts muss vorher mit <code>fetch-depth: 0</code> erfolgen. Im Produktivbetrieb ersetze <code>COMMIT_SHA</code> durch eine geprüfte, vollständige Commit-SHA, die alle benötigten Eingaben enthält; der Tag <code>v0.1.1</code> kennt die neueren Eingaben noch nicht.</p>
+   <div class="terminal line"><code>name: Ordnung
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ordframe/ordnung@COMMIT_SHA
+        with:
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          fail-on: warning</code></div>
+   <p>Der <code>head</code>-Eingang hält synthetische Merge-Commits aus dem Review; die Action gibt Datei- und Zeilen-Anmerkungen aus (<code>--format github</code>). Die Eingaben der Action:</p>
+   <table>
+    <thead><tr><th scope="col">Eingabe</th><th scope="col">Bedeutung</th></tr></thead>
+    <tbody>
+     <tr><td><code>base</code></td><td>Zielbranch-Referenz oder Basis-Commit-SHA (erforderlich).</td></tr>
+     <tr><td><code>head</code></td><td>PR-Head-SHA, der statt des ausgecheckten Commits geprüft wird.</td></tr>
+     <tr><td><code>policy-ref</code></td><td>Vertrauenswürdiger Commit für <code>.ordnung.toml</code> und <code>ORDNUNG.md</code> (Standard: <code>base</code>).</td></tr>
+     <tr><td><code>fail-on</code></td><td>Schwelle <code>info</code>, <code>warning</code> oder <code>error</code> (Standard: <code>error</code>).</td></tr>
+     <tr><td><code>repro</code></td><td>Absoluter Pfad zu einer vertrauenswürdigen Regressionstest-Definition außerhalb des Checkouts.</td></tr>
+     <tr><td><code>test-plan</code></td><td>Absoluter Pfad zu einem vertrauenswürdigen Testplan-Verzeichnis außerhalb des Checkouts.</td></tr>
+     <tr><td><code>require-tests</code></td><td><code>'true'</code>: Exit-Code 2, wenn kein Test im angegebenen Plan passt.</td></tr>
+     <tr><td><code>llm-config</code></td><td>Absoluter Pfad zu einer vertrauenswürdigen externen Konfigurationsdatei; aktiviert <code>--llm --config</code>. Leer lassen für Offline-Review.</td></tr>
+    </tbody>
+   </table>
+   <p>Wenn dein isolierter Runner bereits ein vertrauenswürdiges <code>ordnung</code> vorinstalliert hat, nutze stattdessen den <a href="https://github.com/ordframe/ordnung/blob/main/examples/github.yml">Workflow mit vorgefertigtem Binary</a> (<code>examples/github.yml</code>). Er übergibt <code>BASE_SHA</code> und <code>HEAD_SHA</code> als Umgebungsvariablen und ruft <code>ordnung check --base "$BASE_SHA" --head "$HEAD_SHA" --format github</code> auf. Prüfe fremde Forks nicht auf dauerhaften selbst gehosteten Runnern.</p>
+
+   <h3>GitLab CI</h3>
+   <p>Übernimm die <a href="https://github.com/ordframe/ordnung/blob/main/examples/gitlab.yml">GitLab-Jobs</a> (<code>examples/gitlab.yml</code>) in <code>.gitlab-ci.yml</code>. Verwende einen isolierten Bash-Runner mit vertrauenswürdigem, vorinstalliertem <code>ordnung</code> und vollständiger Git-Historie (<code>GIT_DEPTH: "0"</code>). Der MR-Job lädt den GitLab-Code-Quality-Bericht auch dann als Artefakt hoch, wenn Befunde den Check fehlschlagen lassen. Kern des MR-Jobs:</p>
+   <div class="terminal line"><code>ordnung check --format gitlab --output gl-code-quality-report.json \
+  --base "$base" --head "$head" --policy-ref "$policy"</code></div>
+   <p>Das Artefakt wird so eingebunden:</p>
+   <div class="terminal line"><code>artifacts:
+  when: always
+  reports:
+    codequality: gl-code-quality-report.json</code></div>
+   <ul>
+    <li><strong>Merged Results und Merge Trains:</strong> Der Job braucht beide Branch-SHAs (<code>CI_MERGE_REQUEST_SOURCE_BRANCH_SHA</code> und <code>CI_MERGE_REQUEST_TARGET_BRANCH_SHA</code>) und prüft den Quellbranch mit den Regeln des Zielbranches. Fehlt eine der beiden SHAs, bricht der Job mit Exit-Code 2 ab.</li>
+    <li><strong>Detached MRs:</strong> Für die Regeln gilt zuerst <code>ORDNUNG_POLICY_REF</code> (optional; nur vertrauenswürdig gesetzte und lokal verfügbare Ziel-SHA verwenden), dann die Zielbranch-SHA, sonst der gemeinsame Vorfahr. In diesem letzten Fall fehlen neuere Regeländerungen des Zielbranches.</li>
+    <li><strong>Default-Branch:</strong> <code>ordnung-baseline</code> liefert einen leeren Vergleichsbericht (<code>[]</code>). Der MR-Bericht enthält nur neue Zeilen; ein Vollbericht als Basis würde alte Probleme fälschlich als behoben darstellen.</li>
+   </ul>
+
+   <h3>KI und Tests in CI</h3>
+   <p>Die Beispiele brauchen keinen KI-Schlüssel. In einem geschützten Job aktivierst du das <a href="#ai">KI-Review</a> mit <code>llm-config</code> in GitHub Actions oder <code>ORDNUNG_LLM_CONFIG</code> in GitLab. Die Konfigurationsdatei ersetzt die gesamte Richtlinie, nicht nur die Modelleinstellungen.</p>
+   <p>Unabhängig davon wählst du mit <code>test-plan</code> in GitHub Actions oder <code>ORDNUNG_TEST_PLAN</code> in GitLab die <a href="#tests">Regressionstests</a> aus. Der Testplan allein aktiviert kein KI-Review. Weitere Optionen sind <code>repro</code>, <code>require-tests</code> beziehungsweise <code>ORDNUNG_REQUIRE_TESTS=true</code> sowie <code>fail-on</code>.</p>
+   <p>Verwende für Konfiguration und Testplan vertrauenswürdige absolute Pfade außerhalb des Checkouts. Halte Zugangsdaten und die Ausführung fremden Codes auf getrennten Runnern. Gib Schlüssel nie an Workflows oder Endpunkte weiter, die der Pull Request kontrolliert.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --llm --config /trusted/ordnung.toml
+ordnung check --base origin/main --head HEAD --test-plan /trusted/checkout-tests</code></div>
+   <p>Die Checks brauchen keine Schreibrechte. Für einen einzelnen aktualisierten PR- oder MR-Kommentar siehe <a href="#reports">Berichte und Formate</a>: Veröffentlichen nur aus einem getrennten, geschützten Job, niemals mit Schreib-Token im PR-Job.</p>
+  </section>
+
+  <section id="tests">
+   <h2>Tests und Regressionen</h2>
+   <p>Mit <code>--test-plan DIR</code> zusammen mit <code>--base</code> wählt ordnung vertrauenswürdige Regressionstests aus einem geprüften Verzeichnis außerhalb des Checkouts aus und führt jeden ausgewählten Test gegen den gemeinsamen Vorfahren (Merge-Base) und den geprüften Head in frischen Docker-Containern aus. <code>--require-tests</code> (setzt <code>--test-plan</code> voraus) bricht mit Exit-Code 2 ab, wenn der Plan keinen Test auswählt; mindestens ein Treffer bedeutet nicht, dass jede Änderung abgedeckt ist.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --llm --test-plan /trusted/tests
+ordnung check --base origin/main --test-plan /trusted/tests --require-tests</code></div>
+   <p>Die Auswahl richtet sich nur nach den geänderten Pfaden zwischen Merge-Base und geprüftem Head, nie nach Modellantworten. Sie berücksichtigt auch Löschungen, Umbenennungen (beide Seiten) und Konfigurationsdateien, unabhängig von den Ausschlüssen der statischen Prüfung. Das Planverzeichnis muss außerhalb des Worktrees liegen; symlinkte Plan-Dateien und relative Pfade, die das Planverzeichnis verlassen, werden abgelehnt.</p>
+   <p>Jeder Lauf liest Plan und Spezifikationen neu, wählt die Tests neu aus, archiviert Basis und Head neu aus Git-Objekten und startet frische Container; zwischen Aufrufen wird nichts zwischengespeichert. Unterscheiden sich die Ergebnisse von Basis und Head, werden beide Läufe in frischen Containern wiederholt, bevor ein Fix oder eine Regression gemeldet wird. Widersprüchliche Wiederholungen sind Betriebsfehler (Exit-Code 2). Die Container laufen ohne Netzwerk (<code>--network=none</code>), ohne Host-Mount, mit schreibgeschütztem Root-Dateisystem, als unprivilegierter Benutzer, mit 512 MiB RAM und einem CPU-Kern; Images werden nie automatisch geladen (<code>--pull=never</code>).</p>
+
+   <h3>Testplan und Testdefinition</h3>
+   <p>Ein Testplan ist ein Verzeichnis mit <code>plan.toml</code> und den dort aufgeführten Spezifikationen:</p>
+   <div class="terminal line"><code>version = 1
+tests = ["api.toml", "browser.toml"]</code></div>
+   <p>Jeder Eintrag ist ein relativer <code>.toml</code>-Pfad innerhalb von <code>DIR</code>. Jede referenzierte Datei ist eine Repro-Spezifikation wie <a href="https://github.com/ordframe/ordnung/blob/main/examples/repro.toml">examples/repro.toml</a>, ergänzt um <code>paths</code> (nicht leere Liste von Glob-Mustern relativ zum Repository, die angibt, welche geänderten Pfade der Test abdeckt) und optional <code>rules</code> (explizite Zuordnung zu KI-Regeln):</p>
+   <div class="terminal line"><code>id = "api-add-zero"
+path = "src/calc.js"
+paths = ["src/calc.js", "src/api/**"]
+rules = ["ai.missing-await"]
+image = "node@sha256:REPLACE_WITH_LOCAL_IMAGE_DIGEST"
+timeout_seconds = 30
+script = '''...'''</code></div>
+   <ul>
+    <li><code>id</code>: eindeutig, erlaubt sind <code>[A-Za-z0-9._-]</code>, höchstens 64 Zeichen.</li>
+    <li><code>path</code>: optional; dient nur der Zuordnung des Berichts zur Datei.</li>
+    <li><code>paths</code>: im Testplan erforderlich. Ein Test wird ausgewählt, wenn mindestens ein Muster auf mindestens einen geänderten Pfad passt, auch auf gelöschte Dateien. <code>*</code> und <code>?</code> überqueren kein <code>/</code>; <code>**</code> passt auf ganze Verzeichnisebenen: <code>src/*.ts</code> passt auf <code>src/a.ts</code>, aber nicht auf <code>src/deep/a.ts</code>; <code>src/**/*.ts</code> passt auf beide. Muster sind relativ, nicht leer, höchstens 256 Bytes, nutzen <code>/</code> als Trennzeichen und dürfen keine <code>.</code>- oder <code>..</code>-Segmente, Backslashes, Steuerzeichen, führendes <code>/</code> oder führendes <code>!</code> enthalten; Groß- und Kleinschreibung wird unterschieden.</li>
+    <li><code>rules</code>: optional. Jede Regel beginnt mit <code>ai.</code>, höchstens 16 je Test und 256 je Plan. Sie beeinflusst nur den Hinweistext bei KI-Befunden, nie Auswahl oder Ausführung eines Tests.</li>
+    <li><code>image</code>: digest-fixiert und bereits lokal vorhanden. <code>timeout_seconds</code> liegt zwischen 1 und 300. <code>script</code> ist ein vertrauenswürdiges Shell-Skript, das nur im Container läuft.</li>
+   </ul>
+   <p>Alle Spezifikationen des Plans werden beim Laden geprüft, auch nicht ausgewählte; ein fehlerhafter Plan ist ein Konfigurationsfehler (Exit-Code 2). Es gelten diese Grenzen:</p>
+   <table>
+    <thead><tr><th scope="col">Grenze</th><th scope="col">Wert</th></tr></thead>
+    <tbody>
+     <tr><td>Tests pro Plan</td><td>64</td></tr>
+     <tr><td>Muster pro Test / im Plan</td><td>32 / 512</td></tr>
+     <tr><td>Explizite KI-Regeln pro Test / im Plan</td><td>16 / 256</td></tr>
+     <tr><td>Plan-Manifest / einzelne Spezifikation</td><td>je 32 KiB</td></tr>
+     <tr><td>Berücksichtigte geänderte Pfade</td><td>4096</td></tr>
+     <tr><td>Timeout je Test</td><td>1–300 Sekunden</td></tr>
+     <tr><td>Container-Gesamtzeit pro Lauf</td><td>600 Sekunden</td></tr>
+    </tbody>
+   </table>
+
+   <h3>KI-Befunde und Tests zuordnen</h3>
+   <p>Ein vertrauenswürdiger Test mit <code>rules = ["ai.missing-await"]</code> wird bei gleicher Regel und passendem Dateipfad bevorzugt am KI-Befund angezeigt. Pro KI-Befund gibt es höchstens zwei kurze Hinweise: zuerst für ausdrücklich zugeordnete Tests (Regel und Pfad passen), danach für reine Pfadtreffer. Setup-Fehler (<code>repro.setup</code>) werden nie verknüpft. Auch die passende Regel und ein fehlschlagender Test beweisen noch keinen ursächlichen Zusammenhang; die Hinweise sind eine Navigationshilfe, kein Kausalnachweis. Modellantworten werden niemals als Testskripte ausgeführt und bestimmen nie die Testauswahl.</p>
+   <p>Mit <code>ordnung check --base origin/main --llm --test-plan /trusted/tests</code> kombinierst du die KI-Gegenprüfung mit der automatischen Auswahl vertrauenswürdiger Tests. Bei einem neuen Commit erneut ausführen; ein Test zur gleichen Datei belegt nicht automatisch die Ursache eines KI-Befunds. <a href="https://github.com/ordframe/ordnung/blob/main/examples/e2e/README.md">Beispiele für API und Browser</a> stehen in <code>examples/e2e/README.md</code>; die Beispiel-Images enthalten Platzhalter statt echter Digests und müssen vor der Nutzung durch vorab geladene, digest-fixierte Images ersetzt werden.</p>
+
+   <h3>Regressionstest mit --repro</h3>
+   <p><code>--repro DATEI</code> (setzt <code>--base</code> voraus, für mehrere Tests wiederholbar) führt dieselbe vertrauenswürdige Testdefinition gegen den gemeinsamen Vorfahren von Basis und HEAD sowie gegen HEAD aus – mit Docker. Verwende als Basis einen Stand, der den Fehler bereits enthält, wenn du einen Fix prüfen willst. Nicht eingecheckte Änderungen zählen nicht.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --repro /trusted/add-zero.toml</code></div>
+   <table>
+    <thead><tr><th scope="col">Basis</th><th scope="col">HEAD</th><th scope="col">Ergebnis</th></tr></thead>
+    <tbody>
+     <tr><td><code>FAIL</code></td><td><code>PASS</code></td><td>Behoben, nach Wiederholung bestätigt</td></tr>
+     <tr><td><code>PASS</code></td><td><code>FAIL</code></td><td>Regression, nach Wiederholung bestätigt</td></tr>
+     <tr><td><code>FAIL</code></td><td><code>FAIL</code></td><td>Weiterhin reproduzierbar</td></tr>
+     <tr><td><code>PASS</code></td><td><code>PASS</code></td><td>Nicht reproduziert – kein Fixnachweis</td></tr>
+    </tbody>
+   </table>
+   <p>Der Test muss <code>ORDNUNG:PASS</code> als letzte stdout-Zeile mit Exit-Code 0 oder <code>ORDNUNG:FAIL</code> mit Exit-Code 42 für <strong>genau den gesuchten Fehler</strong> liefern. Ein fehlendes Modul, Timeout, unbekannter Fehler, fehlendes Docker oder eine widersprüchliche Wiederholung gilt nicht als Fix (Exit-Code 2). Bestätigte Regressionen und weiter bestehende Fehler liefern Exit-Code 1. Erfolgreiche Repro-Hinweise lösen auch mit <code>--fail-on info</code> keinen Fehler aus; unabhängige Review-Befunde bleiben bestehen.</p>
+   <p>Die Testdefinition kommt nie automatisch aus dem PR oder der KI. Das Skript läuft nur im Container, nicht als Host-Befehl. Beide Stände werden ohne Host-Mount, Netzwerk oder automatischen Image-Download geprüft. Verwende einen eigenen kurzlebigen Runner ohne Geheimnisse: Container und Testmarker sind keine Garantie gegen manipulierten Code. Das Beispiel prüft nur das beschriebene Verhalten, nicht die gesamte Anwendung.</p>
+   <p>Der Vergleich verwendet den gesamten versionierten Git-Baum, <strong>auch Dateien aus <code>exclude</code></strong>. Ausschlüsse betreffen nur die statische Analyse und das KI-Review. Lege keine Zugangsdaten im Git-Baum oder Testskript ab. Pro Git-Stand sind maximal 64 MiB unkomprimiertes Tar-Archiv erlaubt, keine Symlinks oder Submodule. Je Lauf gelten maximal 512 MiB RAM, ein CPU-Kern und der in der Testdefinition festgelegte Timeout (1–300 Sekunden). Das Image muss als nicht privilegierter Benutzer funktionieren; für Rust, PHP und TypeScript sollten benötigte Compiler und Abhängigkeiten bereits im Image liegen.</p>
+   <p>Zum Vorbereiten den <a href="https://github.com/ordframe/ordnung/blob/main/examples/repro.toml">Beispieltest</a> <strong>außerhalb</strong> des Checkouts ablegen, <code>image</code> durch den vollständigen Namen mit Digest ersetzen und die konkrete Fehlerbedingung anpassen; <code>path</code> ist optional und dient nur der Zuordnung des Berichts zur Datei. Der Digest eines bereits lokal vorhandenen Images lässt sich so anzeigen:</p>
+   <div class="terminal line"><code>docker image inspect node:22-bookworm --format '{{index .RepoDigests 0}}'</code></div>
+   <p><strong>GitHub:</strong> Bei der Composite Action <code>repro: /trusted/add-zero.toml</code> mitgeben. <strong>GitLab:</strong> <code>--repro /trusted/add-zero.toml</code> an den Check-Befehl hängen. Mit <code>--head</code> verwendet der Repro-Test denselben Beitragsstand wie die Diff-Prüfung, auch wenn der Runner einen synthetischen Merge-Commit ausgecheckt hat. Alle Ergebnisse stehen im GitLab-Joblog, im Code-Quality-Artefakt nur Probleme mit zugeordneter Datei. Stelle sicher, dass ein PR die Testdefinition, die Runner-Konfiguration und den Job selbst nicht verändern kann.</p>
+  </section>
+
+  <section id="limits">
+   <h2>Grenzen und Entwicklung</h2>
+   <p>ordnung ist ein schneller Vorab-Check für neue Zeilen, kein Ersatz für Typprüfung, Anwendungstests oder menschliches Review. JavaScript und TypeScript prüft ordnung pro Diff-Abschnitt mit dem Oxc-Syntaxbaum und einer tokenbasierten Näherung für unvollständige Fragmente; Rust und PHP verwenden lokale Heuristiken. Es gibt keine vollständige Typ- oder Datenflussanalyse. Reine Löschungen bleiben ungeprüft, KI-Hinweise sind vor der Übernahme zu verifizieren, und weder eine zweite Modellantwort noch ein grüner Testlauf sind ein Beweis für die Abwesenheit von Fehlern.</p>
+   <p>Für die Entwicklung und vor Beiträgen:</p>
+   <div class="terminal line"><code>cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+python3 -m unittest discover -s tools -p 'test_*.py'
+python3 tests/ci/test_ci_pipelines.py
+cargo build --locked --release
+python3 examples/benchmark.py</code></div>
+   <ul>
+    <li><code>python3 tests/ci/test_ci_pipelines.py</code> braucht lokale Git-Repositories, Bash und PyYAML oder Ruby.</li>
+    <li><code>python3 examples/benchmark.py</code> ist optional und prüft 10.000 synthetische Zeilen ohne Befunde.</li>
+    <li>Setup und Tests für Beiträge stehen in <a href="https://github.com/ordframe/ordnung/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>; Sicherheitslücken bitte <a href="https://github.com/ordframe/ordnung/blob/main/SECURITY.md">privat melden</a>.</li>
+    <li>Der Quellcode steht unter der <a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT-Lizenz</a>.</li>
+   </ul>
+   <p>Weiterlesen: <a href="index.html">Startseite</a> · <a href="docs-en.html" lang="en" hreflang="en">Documentation in English</a></p>
+  </section>
+ </article>
+</main>
+<footer><div class="wrap bar"><a class="brand" href="index.html"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a><a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT-Lizenz ↗</a></div></footer>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ordnung – Local code review for Git diffs</title>
+<meta name="description" content="Review new lines in Git diffs on your machine with ordnung. Supports TypeScript, JavaScript, Rust and PHP.">
+<link rel="icon" href="logo.svg">
+<link rel="alternate" hreflang="en" href="en.html">
+<link rel="alternate" hreflang="de" href="index.html">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="stack.svg" as="image" fetchpriority="high">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header id="oben">
+ <div class="wrap bar">
+  <a class="brand" href="#oben"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a>
+  <nav><a href="#beispiele">Examples</a><a href="docs-en.html">Docs</a><a href="https://github.com/ordframe/ordnung">GitHub ↗</a></nav>
+  <a class="language" lang="de" hreflang="de" href="index.html">Deutsch</a>
+ </div>
+</header>
+<main>
+ <section class="hero">
+  <div class="wrap split">
+   <div class="intro">
+    <h1>Code review.<br><em>In your diff.</em></h1>
+    <p>ordnung checks new lines in your Git diff before you commit. Rules run locally for TypeScript, JavaScript, Rust and PHP.</p>
+    <div class="actions">
+     <a class="button primary" href="#installation">Install ordnung <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+     <a class="button" href="#beispiele"><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>View examples</a>
+    </div>
+   </div>
+   <img class="stack" src="stack.svg" alt="" width="640" height="560" fetchpriority="high">
+  </div>
+ </section>
+ <section class="wrap review" id="funktionen">
+  <div>
+    <h2>Left a breakpoint behind?</h2>
+    <p>Line 22 still contains a debugger statement. ordnung points to the exact line and suggests a fix without changing your code.</p>
+  </div>
+  <figure>
+    <figcaption>web/cart.js <span>Sample diff</span></figcaption>
+   <pre>21    function updateCart(cart) {
+<mark>22  +   debugger;</mark></pre>
+    <div class="finding"><strong>Error</strong> <code>js.no-debugger</code><br>Remove <code>debugger</code> before committing.</div>
+  </figure>
+ </section>
+ <section class="demo" id="beispiele">
+  <div class="wrap">
+   <h2>ordnung in your terminal</h2>
+   <details open name="commands"><summary>Check your next commit</summary>
+    <p>Check only the changes staged with <code>git add</code>. Here, a single warning triggers exit code 1. Sample output is translated from German.</p>
+    <div class="terminal"><div class="line"><code>ordnung check --staged --fail-on warning</code></div>
+     <pre>ordnung report: 3 findings (0 errors, 3 warnings, 0 notes)
+Warning in app.ts:6 [js.no-console]
+  A `console` call produces debug output, …
+Warning in app.ts:7 [js.no-var]
+  `var` is function-scoped rather than block-scoped; …
+[Excerpt – exit code 1]</pre>
+    </div>
+   </details>
+   <details name="commands"><summary>Set up a project</summary>
+    <p>Create configuration and project guidelines in the current directory without overwriting existing files.</p>
+    <div class="terminal"><div class="line"><code>ordnung init</code></div><pre>Created .ordnung.toml and ORDNUNG.md.</pre></div>
+   </details>
+   <details name="commands"><summary>Compare your branch with main</summary>
+    <p>Check the net diff from the common ancestor with <code>origin/main</code> to <code>HEAD</code>. Changes reverted on the same branch are excluded.</p>
+    <div class="terminal line"><code>ordnung check --base origin/main</code></div>
+   </details>
+  </div>
+ </section>
+ <section class="wrap review">
+   <div><h2>Which rules does your team use?</h2>
+    <p>Set severity levels in <code>.ordnung.toml</code>. Here, an explicit <code>any</code> is an error, while <code>unwrap()</code> in Rust raises a warning.</p></div>
+  <div class="terminal line"><code>[rules]
+"ts.no-explicit-any" = "error"
+"rust.no-unwrap" = "warning"</code></div>
+ </section>
+ <section class="wrap review">
+   <div><h2>Code review in CI</h2><p>Check out the latest pull request commit as <code>HEAD</code>. Fetch the target branch <code>origin/main</code> and the shared Git history. The pipeline can then check the pull request diff and return a JSON report.</p></div>
+  <div><div class="terminal line"><code>ordnung check --base origin/main --head HEAD --format json</code></div>
+   <dl><dt>0</dt><dd>Below the failure threshold</dd><dt>1</dt><dd>Threshold reached</dd><dt>2</dt><dd>Check failed, for example due to invalid configuration</dd></dl></div>
+ </section>
+ <section class="privacy"><div class="wrap">
+   <h2>When does code leave your machine?</h2>
+   <p>Local rules work offline. Only with <code>--llm</code> does ordnung send file paths, added lines and project guidelines to the configured model. Depending on your settings, additional code snippets may be included. You can also run the model locally.</p>
+ </div></section>
+ <section class="wrap install" id="installation">
+   <h2>Install ordnung</h2>
+   <p>The development version requires stable Rust, Git with <code>--no-lazy-fetch</code> and a C compiler. Clone the repository and install the CLI with Cargo.</p>
+  <div class="terminal line"><code>git clone https://github.com/ordframe/ordnung.git
+cd ordnung
+cargo install --locked --path .</code></div>
+   <p>Switch to your own Git project and check the changes since your last commit:</p>
+  <div class="terminal line"><code>ordnung check</code></div>
+ </section>
+ <section class="wrap install faq">
+   <h2>Frequently asked questions</h2>
+   <details><summary>Why is a new file missing?</summary><p>New files appear in the Git diff once you stage them with <code>git add</code>.</p></details>
+   <details><summary>Can I read the report offline?</summary><p>Yes. This command creates a standalone HTML file.</p><div class="terminal line"><code>ordnung check --format html -o review.html</code></div></details>
+   <details><summary>Is ordnung open source?</summary><p>Yes, the source code is available under the MIT license.</p></details>
+   <a href="docs-en.html">Read the documentation →</a>
+ </section>
+</main>
+<footer><div class="wrap bar"><a class="brand" href="#oben"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a><a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT license ↗</a></div></footer>
+</body>
+</html>

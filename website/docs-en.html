@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation – ordnung</title>
+<meta name="description" content="User documentation for ordnung: installation, reviews, rules, reports, AI review, CI and regression tests.">
+<link rel="icon" href="logo.svg">
+<link rel="alternate" hreflang="de" href="docs.html">
+<link rel="alternate" hreflang="en" href="docs-en.html">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header id="oben">
+ <div class="wrap bar">
+  <a class="brand" href="en.html"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a>
+  <nav><a href="en.html">Home</a><a href="docs-en.html" aria-current="page">Docs</a><a href="https://github.com/ordframe/ordnung">GitHub</a></nav>
+  <a class="language" lang="de" hreflang="de" href="docs.html">Deutsch</a>
+ </div>
+</header>
+<main class="wrap docs">
+ <aside aria-label="On this page">
+  <a href="#installation">Installation</a>
+  <a href="#check">Running a check</a>
+  <a href="#rules">Rules and configuration</a>
+  <a href="#reports">Reports and formats</a>
+  <a href="#ai">AI review</a>
+  <a href="#ci">GitHub Actions and GitLab CI</a>
+  <a href="#tests">Tests and regressions</a>
+  <a href="#limits">Limits and development</a>
+ </aside>
+ <article>
+  <h1>ordnung Documentation</h1>
+  <p><strong>ordnung</strong> checks added lines in Git diffs for TypeScript, JavaScript, Rust and PHP. The built-in checks run offline: no account, API key, Docker daemon or configuration file is required. ordnung reports findings and never edits your source code.</p>
+  <p>Run the same checks before a commit, on a GitHub pull request or in a GitLab merge request. <code>--llm</code> optionally adds a second pass with an OpenAI-compatible chat model; <code>--test-plan</code> and <code>--repro</code> run trusted regression tests in Docker.</p>
+  <p><strong>Development state:</strong> Two-pass AI review, project context, automatic test selection and the <a href="https://github.com/ordframe/ordnung/tree/main/benchmarks">model benchmark</a> are not included in v0.1.1 yet. For these features, install the current checkout with <code>cargo install --locked --path .</code>. Human-readable messages and the HTML report are currently in German; rule IDs and JSON fields are in English.</p>
+
+  <section id="installation">
+   <h2>Installation</h2>
+   <p>For the current development state you need recent Rust Stable (Rust 1.96 or newer), a recent Git with <code>--no-lazy-fetch</code> support and a C compiler. Clone the repository and install the CLI with Cargo:</p>
+   <div class="terminal line"><code>git clone https://github.com/ordframe/ordnung.git
+cd ordnung
+cargo install --locked --path .
+ordnung --version</code></div>
+   <p>Make sure your <code>PATH</code> points to the newly installed <code>ordnung</code> (Cargo installs to <code>$HOME/.cargo/bin</code> by default). Run <code>ordnung --version</code> to check which version is active.</p>
+
+   <h3>Prebuilt binaries (v0.1.1)</h3>
+   <p>Prebuilt archives for released versions are available from <a href="https://github.com/ordframe/ordnung/releases">GitHub Releases</a>. Download the matching archive and <code>SHA256SUMS</code>, verify the checksum, extract the archive and put <code>ordnung</code> on your <code>PATH</code>.</p>
+   <table>
+    <thead><tr><th scope="col">Platform</th><th scope="col">Archive suffix</th></tr></thead>
+    <tbody>
+     <tr><td>Linux x86-64 (glibc)</td><td><code>x86_64-unknown-linux-gnu.tar.gz</code></td></tr>
+     <tr><td>macOS Apple Silicon</td><td><code>aarch64-apple-darwin.tar.gz</code></td></tr>
+     <tr><td>macOS Intel</td><td><code>x86_64-apple-darwin.tar.gz</code></td></tr>
+     <tr><td>Windows x86-64</td><td><code>x86_64-pc-windows-msvc.zip</code></td></tr>
+    </tbody>
+   </table>
+   <p>For example, on Linux x86-64 with the GitHub CLI (<code>gh</code>) installed:</p>
+   <div class="terminal line"><code>gh release download v0.1.1 -R ordframe/ordnung -p '*x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS &amp;&amp;
+  tar -xzf ordnung-0.1.1-x86_64-unknown-linux-gnu.tar.gz ordnung &amp;&amp;
+  install -Dm755 ordnung "$HOME/.local/bin/ordnung"
+"$HOME/.local/bin/ordnung" --version</code></div>
+   <p>Alternatively, build the <code>v0.1.1</code> tag from source:</p>
+   <div class="terminal line"><code>cargo install --locked --git https://github.com/ordframe/ordnung.git --tag v0.1.1 ordnung
+ordnung --version</code></div>
+   <p>The v0.1.1 archives do not include two-pass AI review, project context, automatic test selection or the model benchmark. These features require the current checkout.</p>
+
+   <h3>Try it</h3>
+   <p>In the cloned <code>ordnung</code> directory, generate a self-contained HTML report from the demo diff:</p>
+   <div class="terminal line"><code>ordnung check --diff examples/demo.diff --format html -o review.html</code></div>
+   <p>Open <code>review.html</code> in a browser. The demo diff intentionally contains a <code>debugger;</code>, so the command exits with status <strong>1</strong>. The HTML file works offline.</p>
+  </section>
+
+  <section id="check">
+   <h2>Running a check</h2>
+   <p>Change to the root of your Git repository. Without an input option, <code>ordnung check</code> compares the index and working tree against <code>HEAD</code>. New files only appear in the Git diff after you stage them with <code>git add</code>.</p>
+   <div class="terminal line"><code>ordnung init
+ordnung rules
+ordnung check
+ordnung check --staged
+ordnung check --base origin/main
+git diff | ordnung check --diff - --format json</code></div>
+
+   <h3>Inputs and options</h3>
+   <p>The input modes <code>--staged</code>, <code>--base</code> and <code>--diff</code> are mutually exclusive. <code>--head</code> and <code>--policy-ref</code> require <code>--base</code>.</p>
+   <table>
+    <thead><tr><th scope="col">Option</th><th scope="col">Meaning</th></tr></thead>
+    <tbody>
+     <tr><td><code>--staged</code></td><td>Reviews only the changes staged with <code>git add</code> in the Git index, i.e. what the next commit would contain. Later edits in your editor do not count.</td></tr>
+     <tr><td><code>--base REF</code></td><td>Reviews the net diff from the merge base of <code>REF</code> and <code>HEAD</code> to <code>HEAD</code>. Changes you reverted within the same branch do not count. Both commits and their common history must be available locally.</td></tr>
+     <tr><td><code>--head SHA</code></td><td>Reviews this commit instead of the current <code>HEAD</code>. Only together with <code>--base</code>.</td></tr>
+     <tr><td><code>--policy-ref SHA</code></td><td>Loads rules and standards from this commit instead of the comparison base. Only together with <code>--base</code>.</td></tr>
+     <tr><td><code>--diff FILE</code> or <code>--diff -</code></td><td>Reviews a supplied Git unified diff from a file; <code>-</code> reads from stdin.</td></tr>
+     <tr><td><code>--config FILE</code></td><td>Uses this trusted TOML file instead of <code>.ordnung.toml</code>.</td></tr>
+     <tr><td><code>--fail-on info|warning|error</code></td><td>Sets the threshold for exit code 1 and overrides <code>fail_on</code> from the configuration. Default: <code>error</code>.</td></tr>
+     <tr><td><code>--format text|json|html|github|gitlab</code></td><td>Selects the output format, default <code>text</code>. See <a href="#reports">Reports and formats</a>.</td></tr>
+     <tr><td><code>-o PATH</code>, <code>--output PATH</code></td><td>Writes the report to a file instead of stdout.</td></tr>
+    </tbody>
+   </table>
+   <p>Options for AI review and tests are described under <a href="#ai">AI review</a> and <a href="#tests">Tests and regressions</a>.</p>
+
+   <h3>What gets checked</h3>
+   <p>Supported extensions are <code>.ts</code>, <code>.tsx</code>, <code>.mts</code>, <code>.cts</code>, <code>.js</code>, <code>.jsx</code>, <code>.mjs</code>, <code>.cjs</code>, <code>.rs</code> and <code>.php</code>. Deletion-only changes are not reviewed; only added lines receive findings.</p>
+   <p>File input is a UTF-8 Git unified diff with <code>diff --git</code> headers up to 32 MiB. Input that is not valid UTF-8 results in exit code 2. With <code>--diff</code>, ordnung can only review the supplied patch, not its completeness: files omitted by its producer are missing from the report as well. For Git diffs that ordnung generates from the repository itself, supported source paths are treated as text even if <code>.gitattributes</code> marks them as binary.</p>
+   <p>Before the first commit, when no <code>HEAD</code> exists yet, <code>ordnung check</code> and <code>ordnung check --staged</code> compare against the empty Git tree. For <code>--base</code>, fetch the target branch including its history first, for example <code>origin/main</code>.</p>
+
+   <h3>Try it without a repository</h3>
+   <p>This command intentionally reports <code>js.no-debugger</code> on line 1 of <code>demo.js</code> and exits with status <strong>1</strong>:</p>
+   <div class="terminal line"><code>ordnung check --diff - --format json &lt;&lt;'PATCH'
+diff --git a/demo.js b/demo.js
+--- a/demo.js
++++ b/demo.js
+@@ -0,0 +1 @@
++debugger;
+PATCH</code></div>
+   <p>Remove <code>debugger;</code> in your code and run the same check again. If you used <code>--staged</code>, stage the fix with <code>git add</code> first.</p>
+
+   <h3>Exit codes</h3>
+   <table>
+    <thead><tr><th scope="col">Exit code</th><th scope="col">Meaning</th></tr></thead>
+    <tbody>
+     <tr><td><code>0</code></td><td>No finding at or above the selected threshold. Lower-severity findings may still be present.</td></tr>
+     <tr><td><code>1</code></td><td>At least one finding meets the threshold.</td></tr>
+     <tr><td><code>2</code></td><td>The review could not complete, for example because of an invalid configuration, unreadable input or an operational error. Check stderr and do not treat an empty report as a pass.</td></tr>
+    </tbody>
+   </table>
+   <p>If AI review fails, local findings remain in the report; the run still exits with code 2.</p>
+
+   <h3>Before you commit</h3>
+   <p>This command reviews the staged state, not later edits in your editor:</p>
+   <div class="terminal line"><code>ordnung check --staged --fail-on warning</code></div>
+   <p>After a fix, stage the file again with <code>git add</code> and repeat the same command. As an optional local <code>pre-commit</code> hook, an executable script is enough:</p>
+   <div class="terminal line"><code>#!/bin/sh
+exec ordnung check --staged --fail-on warning</code></div>
+   <p>Do not overwrite existing hooks. A local hook is a convenience and does not replace a required CI check.</p>
+  </section>
+
+  <section id="rules">
+   <h2>Rules and configuration</h2>
+   <p><code>ordnung rules</code> prints the names of all built-in rules. The complete list:</p>
+   <div class="terminal line"><code>ordnung rules</code></div>
+   <table>
+    <thead><tr><th scope="col">Language</th><th scope="col">Rules and examples</th></tr></thead>
+    <tbody>
+     <tr><td>JavaScript and TypeScript</td><td><code>js.no-debugger</code> (<code>debugger</code>), <code>js.no-console</code> (console access), <code>js.no-var</code> (<code>var</code>), <code>js.no-eval</code> (dynamic evaluation), <code>js.no-loose-equality</code> (loose equality)</td></tr>
+     <tr><td>TypeScript</td><td><code>ts.no-explicit-any</code> (explicit <code>any</code>), <code>ts.no-ts-ignore</code> (<code>@ts-ignore</code> and <code>@ts-nocheck</code>)</td></tr>
+     <tr><td>Rust</td><td><code>rust.no-unwrap</code> (<code>unwrap()</code>), <code>rust.no-dbg</code> (<code>dbg!</code>), <code>rust.no-todo</code> (TODO markers), <code>rust.no-unsafe</code> (<code>unsafe</code>), <code>rust.no-panic</code> (panic macros)</td></tr>
+     <tr><td>PHP</td><td><code>php.no-debug</code> (debug calls), <code>php.no-eval</code> (<code>eval</code>), <code>php.no-loose-equality</code> (loose equality), <code>php.no-error-suppression</code> (error suppression with <code>@</code>), <code>php.no-create-function</code> (<code>create_function</code>)</td></tr>
+    </tbody>
+   </table>
+   <p>ordnung checks JavaScript and TypeScript per diff hunk with the Oxc syntax tree. For incomplete fragments that cannot be parsed even with supplementary syntax, a token-based fallback applies; for ambiguous template literals, Git reviews can consult the target file locally. Rust and PHP use local heuristics. This is not a complete type or data-flow analysis and replaces neither <code>tsc</code>, Clippy, PHPStan nor tests.</p>
+
+   <h3>Create the configuration</h3>
+   <p><code>ordnung init</code> creates <code>.ordnung.toml</code> and <code>ORDNUNG.md</code> in the current directory. Existing files are not overwritten; if either file already exists, the command aborts. The TOML file controls local checks, while <code>ORDNUNG.md</code> supplies project guidance for the optional AI review.</p>
+   <div class="terminal line"><code>ordnung init</code></div>
+
+   <h3>Example: .ordnung.toml</h3>
+   <div class="terminal line"><code>fail_on = "warning"
+exclude = ["**/vendor/**", "**/dist/**", "**/node_modules/**"]
+
+[rules]
+"ts.no-explicit-any" = "error"
+"js.no-console" = "off"
+"rust.no-unwrap" = "warning"
+
+[[custom]]
+id = "team.no-direct-fetch"
+files = "src/**/*.ts"
+pattern = '\bfetch\s*\('
+severity = "warning"
+message = "Direct HTTP call outside the API client."
+suggestion = "Use the shared API client with its timeout and error handling."</code></div>
+   <ul>
+    <li><code>fail_on</code>: threshold for exit code 1 (<code>info</code>, <code>warning</code> or <code>error</code>). The default is <code>error</code>; <code>--fail-on</code> overrides it per run.</li>
+    <li><code>exclude</code>: list of glob patterns for excluded paths. Setting <code>exclude</code> replaces the default list <code>**/node_modules/**</code>, <code>**/vendor/**</code>, <code>**/target/**</code>, <code>**/dist/**</code>, <code>**/*.min.js</code>.</li>
+    <li><code>standards_file</code>: optional file name for the project guidance; the default is <code>ORDNUNG.md</code> at the repository root.</li>
+    <li><code>[rules]</code>: sets each rule ID to <code>off</code>, <code>info</code>, <code>warning</code> or <code>error</code>. An unknown rule ID or level is a configuration error (exit code 2).</li>
+    <li><code>[[custom]]</code>: custom rule, repeatable. <code>id</code> must start with <code>team.</code> and may contain only ASCII letters, digits and <code>.</code>, <code>_</code>, <code>-</code>. <code>files</code> is a glob pattern, <code>pattern</code> a regular expression (Rust <code>regex</code> syntax), <code>severity</code> one of <code>info</code>, <code>warning</code> or <code>error</code>; <code>message</code> is required, <code>suggestion</code> optional. Custom rules match every added line as raw text, including comments and strings, and apply only to supported file types.</li>
+    <li>Unknown keys in the TOML file are configuration errors.</li>
+   </ul>
+
+   <h3>Rules in CI and with --base</h3>
+   <p>With <code>--base</code>, ordnung reads rules and standards from the given base commit, not from the branch under review. If the configuration is missing there, the built-in default rules apply. <code>--policy-ref</code> selects a separate trusted policy state; an explicit file passed via <code>--config</code> takes precedence. This prevents a pull request from weakening the checks through its own <code>.ordnung.toml</code>.</p>
+  </section>
+
+  <section id="reports">
+   <h2>Reports and formats</h2>
+   <p><code>--format</code> selects the output format (default <code>text</code>); <code>-o PATH</code> or <code>--output PATH</code> writes the report to a file instead of stdout.</p>
+   <table>
+    <thead><tr><th scope="col">Format</th><th scope="col">Purpose</th></tr></thead>
+    <tbody>
+     <tr><td><code>text</code></td><td>Human-readable report for the terminal (default).</td></tr>
+     <tr><td><code>json</code></td><td>Machine-readable report for tools, the comment publisher and your own automation.</td></tr>
+     <tr><td><code>html</code></td><td>Self-contained HTML file that works offline, for example for reviewers without an ordnung installation.</td></tr>
+     <tr><td><code>github</code></td><td>File and line annotations for a GitHub Actions run.</td></tr>
+     <tr><td><code>gitlab</code></td><td>Code Quality report for GitLab merge requests.</td></tr>
+    </tbody>
+   </table>
+   <div class="terminal line"><code>ordnung check --format html -o review.html
+ordnung check --base origin/main --format json -o ordnung-report.json
+git diff | ordnung check --diff - --format json</code></div>
+   <p>The HTML report is self-contained and works offline. Human-readable messages and the HTML report are currently in German; rule IDs and JSON fields are in English. Exit codes <code>0</code>, <code>1</code> and <code>2</code> are explained under <a href="#check">Running a check</a>; an empty report with exit code 2 is not a pass.</p>
+
+   <h3>AI fields in the JSON report</h3>
+   <p>AI findings carry the field <code>verification</code>: <code>confirmed</code> for a finding confirmed by the second request, or <code>unverified</code> when the review ran as a single pass with <code>verify = false</code>. Neither value means that a test reproduced the bug.</p>
+
+   <h3>Follow-up reviews</h3>
+   <p>Follow-up reviews with <code>--llm-since</code> produce only <code>text</code> or <code>html</code>. <code>json</code>, <code>github</code> and <code>gitlab</code> require a complete review scope so that an empty partial report cannot close old findings.</p>
+
+   <h3>PR and MR comments</h3>
+   <p>The optional <code>tools/ordnung_comment.py</code> helper (Python 3, standard library only, tested with Python 3.9+) reads the JSON output of <code>ordnung check --format json</code>, creates a single comment with linked source lines and updates it on later runs. On an empty report with exit code 0, it marks the comment as resolved. By default it is an offline preview without a token or network access.</p>
+   <p>To publish, use a separate protected job with the trusted tool, a verified head SHA and the actual check exit code. The job must not execute any code from the contribution and should generate the report for the verified SHAs itself; a report from a PR job or PR artifact is not trusted for <code>--apply</code>. The helper is not part of the Rust binary and is never called automatically by ordnung. Details and the secure CI pattern are in <a href="https://github.com/ordframe/ordnung/blob/main/tools/README.md">tools/README.md</a>.</p>
+  </section>
+
+  <section id="ai">
+   <h2>AI review (optional)</h2>
+   <p>The local rules need no network. <code>--llm</code> adds a second pass with an OpenAI-compatible Chat Completions model that looks for behavior changes no lint rule covers, for example a calculation that type-checks but charges the wrong amount. The agent never edits your code.</p>
+
+   <h3>Enable it</h3>
+   <p>Write project-specific requirements into the trusted <a href="https://github.com/ordframe/ordnung/blob/main/examples/ORDNUNG.md">ORDNUNG.md</a>, for example “Calculate order amounts in whole cents”, and set <code>ORDNUNG_API_KEY</code> through your secret manager. The default model ID is <code>gpt-4.1-nano</code> at <code>https://api.openai.com/v1</code>; availability and cost depend on the provider.</p>
+   <div class="terminal line"><code>ordnung check --staged --llm</code></div>
+   <p>The review works in these steps:</p>
+   <ol>
+    <li><strong>Find candidates:</strong> The model reviews the added lines together for logic errors, changed contracts and interfaces, and regressions across interacting files.</li>
+    <li><strong>Challenge the findings:</strong> If there are candidates, a second, fresh request checks them critically against the evidence. Only confirmed AI findings enter the report. A second model judgement is not a test proof; the same model can repeat its own mistakes. Set <code>verify = false</code> under <code>[llm]</code> for a single pass.</li>
+    <li><strong>Run an independent check:</strong> With <code>--base</code> and <code>--test-plan</code>, selected trusted tests exercise the base and the reviewed head in separate containers; see <a href="#tests">Tests and regressions</a>. The model cannot supply shell commands. On a new commit, rerun with the new head; the previous result is not reused.</li>
+   </ol>
+
+   <h3>Local model and [llm] configuration</h3>
+   <p>For a locally hosted Chat Completions server, replace the <code>[llm]</code> section:</p>
+   <div class="terminal line"><code>[llm]
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5-coder:7b"
+api_key_env = ""
+max_input_bytes = 24000
+max_output_tokens = 1200
+timeout_seconds = 60</code></div>
+   <p>The model must already be available on the server. External endpoints require HTTPS; plain HTTP and an empty <code>api_key_env</code> are allowed only for localhost or loopback addresses. For models that expect <code>max_completion_tokens</code> instead of <code>max_tokens</code> and do not allow a fixed temperature, also set <code>reasoning = true</code>.</p>
+   <table>
+    <thead><tr><th scope="col">Key under [llm]</th><th scope="col">Meaning</th></tr></thead>
+    <tbody>
+     <tr><td><code>base_url</code></td><td>Base URL of the OpenAI-compatible Chat Completions endpoint. Default: <code>https://api.openai.com/v1</code>.</td></tr>
+     <tr><td><code>model</code></td><td>Model ID for the first pass. Default: <code>gpt-4.1-nano</code>.</td></tr>
+     <tr><td><code>api_key_env</code></td><td>Name of the environment variable holding the API key. Default: <code>ORDNUNG_API_KEY</code>; empty only for loopback endpoints.</td></tr>
+     <tr><td><code>max_input_bytes</code></td><td>Input budget in bytes per request. The byte budget applies per request and is not a price limit; the input is shortened if necessary.</td></tr>
+     <tr><td><code>max_output_tokens</code></td><td>Maximum output tokens per request. Default: <code>1200</code>.</td></tr>
+     <tr><td><code>timeout_seconds</code></td><td>Timeout per request in seconds. Default: <code>30</code>.</td></tr>
+     <tr><td><code>verify</code></td><td><code>true</code> (default): candidates are independently re-checked in a fresh request. <code>false</code>: a single review pass.</td></tr>
+     <tr><td><code>verify_model</code></td><td>Optional different model for verification on the same endpoint, with the same credentials and request settings. If omitted, the same model is asked again.</td></tr>
+     <tr><td><code>review_effort</code>, <code>verify_effort</code></td><td>Optional reasoning effort for review and verification: <code>low</code>, <code>high</code> or <code>max</code>. If omitted, the provider default applies.</td></tr>
+     <tr><td><code>reasoning</code></td><td>API compatibility switch for endpoints that expect <code>max_completion_tokens</code> instead of <code>max_tokens</code> and no fixed temperature. Not a higher reasoning level.</td></tr>
+     <tr><td><code>context_bytes</code></td><td>Optional byte budget for excerpts of unchanged code. Default <code>0</code> (off); with <code>--diff</code>, no additional project source is loaded.</td></tr>
+     <tr><td><code>require_complete</code></td><td><code>true</code>: abort with exit code 2 if the input would be shortened, the response does not finish normally or findings are discarded. Default: <code>false</code>.</td></tr>
+    </tbody>
+   </table>
+
+   <h3>Reasoning effort and a second model</h3>
+   <p>For compatible Chat Completions providers such as DeepSeek, you can set <code>review_effort</code> and <code>verify_effort</code> separately. Each accepts <code>low</code>, <code>high</code> or <code>max</code>; omitting a value keeps that stage at the provider default. With an explicit level, ordnung sends <code>reasoning_effort</code> instead of a fixed temperature. This does not switch the output limit to <code>max_completion_tokens</code>; that is what <code>reasoning = true</code> is for. Higher effort needs enough time and output tokens; monitor latency and cost.</p>
+   <div class="terminal line"><code>[llm]
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+verify = true
+review_effort = "high"
+verify_effort = "max"
+timeout_seconds = 180
+max_output_tokens = 8192
+require_complete = true</code></div>
+   <p><code>verify_model</code> uses a second model for verification on the same endpoint, with the same credentials and request settings. If omitted, the first model is asked again. A verifier may summarize duplicate explanations of a single failure and may reject speculation. The JSON field <code>verification</code> distinguishes <code>confirmed</code> from <code>unverified</code> (one pass). Neither is a test proof.</p>
+
+   <h3>Required AI review with require_complete</h3>
+   <p>With <code>require_complete = true</code> under <code>[llm]</code> and <code>--llm</code>, ordnung aborts before sending if the input budget is too small. A response without <code>finish_reason: "stop"</code> or with discarded findings also results in exit code 2. Local findings remain available. This checks the completeness of the transfer, not the quality of the model's answer. Without this option, a shortened input remains a warning.</p>
+
+   <h3>Privacy and cost</h3>
+   <ul>
+    <li>With <code>--llm</code>, file paths, added lines, project guidance and, for verification, the candidate findings are sent to the configured provider. Each request has its own budget; cost depends on the provider.</li>
+    <li><code>context_bytes = 4096</code> under <code>[llm]</code> additionally permits bounded excerpts of unchanged code, such as definitions, callers and tests. This is a heuristic search, not a complete call graph. The default is <code>0</code>. A supplied <code>--diff</code> never reads additional project source.</li>
+    <li>Exclusions, filters and redaction are best effort and do not guarantee secret-free content. Inspect the diff, configuration, endpoint and standards before sending.</li>
+    <li>In CI, never pass secrets to untrusted branches. Use a trusted configuration outside the checkout via <code>--config /path/.ordnung.toml</code>, including a trusted standards file next to it, and protect the job against changes from the PR. Keep credentialed review and untrusted code execution on separate runners.</li>
+   </ul>
+
+   <h3>Larger pull requests and follow-up reviews</h3>
+   <p>Follow-up reports are limited to text or HTML. JSON, GitHub and GitLab require a complete scope so that an empty partial report cannot accidentally resolve old findings.</p>
+   <ul>
+    <li><strong>Follow-up:</strong> <code>ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"</code> limits AI review to PR files touched since the previously reviewed ancestor. It still examines all current PR additions in those files and may include context. Static checks and test selection keep the full scope. No previous findings are loaded. <strong>Never use a follow-up to close findings, replace a full PR comment or approve a merge.</strong> After a rebase, run a full review. <code>--llm-since</code> requires <code>--llm</code> and <code>--base</code>.</li>
+    <li><strong>Parallel groups:</strong> <code>--llm-jobs 2</code> splits files in diff order into two concurrent groups (1–4, default 1; requires <code>--llm</code>). Each group has its own input and output budget; context and guidance may be sent more than once. Four groups can make up to eight requests. Keep interdependent changes in one group, because interactions between groups can be missed. If a group fails, the report keeps the successful results and exits with code 2.</li>
+    <li><strong>Second model:</strong> <code>verify_model</code> under <code>[llm]</code> asks a different model on the same endpoint, with the same credentials and request settings, to verify candidates. If omitted, the same model is asked again. Verification is not a test proof either.</li>
+    <li><strong>Project feedback:</strong> Record recurring false positives as narrow, concrete project contracts with an example in the reviewed <code>ORDNUNG.md</code>, and add a regression test. The model never edits rules or the trusted policy itself; model output is never treated as instructions.</li>
+   </ul>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"
+ordnung check --base origin/main --head HEAD --llm --llm-jobs 2</code></div>
+
+   <h3>Adding project guidance with review_note</h3>
+   <p><code>[[review_note]]</code> in the trusted TOML lets you scope guidance to file groups. The note supplements both AI requests when at least one file matches the pattern. It is subject to the same filters and budgets as other standards, does not suppress findings automatically and is not model training. Include the scope in the text, since a group may contain other files.</p>
+   <div class="terminal line"><code>[[review_note]]
+files = "src/checkout/**"
+contract = "Checkout shipping uses the subtotal after discounts. A 51 EUR cart with a 2 EUR coupon is below the 50 EUR threshold."</code></div>
+   <p>The <a href="https://github.com/ordframe/ordnung/tree/main/benchmarks">model benchmark</a> measures a chosen model on synthetic bug/fix pairs. A green mock-server test checks the integration, not the model's accuracy. See <a href="#ci">GitHub Actions and GitLab CI</a> for securing AI review in CI.</p>
+  </section>
+
+  <section id="ci">
+   <h2>GitHub Actions and GitLab CI</h2>
+   <p>The examples assume a runner with a trustworthily installed <code>ordnung</code> (the composite action builds it itself) and need no AI key. The checks themselves need no write permissions.</p>
+
+   <h3>Base, head and policy revision</h3>
+   <p>With <code>--base</code>, ordnung reads rules and standards from the given base commit, not from the branch under review. If the configuration is missing there, the built-in default rules apply. <code>--policy-ref</code> selects a separate trusted policy state; an explicit file passed via <code>--config</code> takes precedence. <code>--head</code> reviews the actual contribution instead of a synthetic merge commit. Both options require <code>--base</code>.</p>
+   <div class="terminal line"><code>ordnung check --base "$BASE_SHA" --head "$HEAD_SHA" --policy-ref "$TARGET_SHA" --format github</code></div>
+   <p>For a pull request, check out the last commit as <code>HEAD</code> and fetch the target branch <code>origin/main</code> including the common Git history. The pipeline then reviews the pull request diff and can print the report as JSON:</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --format json</code></div>
+
+   <h3>GitHub Actions</h3>
+   <p>For GitHub-hosted Linux runners, the repository ships a <a href="https://github.com/ordframe/ordnung/blob/main/action.yml">composite action</a>. It builds the reviewer from the pinned commit, not from the code under review. Check out the target project first with <code>fetch-depth: 0</code>. In production, replace <code>COMMIT_SHA</code> with a reviewed full commit SHA that contains every input you use; the <code>v0.1.1</code> tag predates the newer inputs.</p>
+   <div class="terminal line"><code>name: Ordnung
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ordframe/ordnung@COMMIT_SHA
+        with:
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          fail-on: warning</code></div>
+   <p>The <code>head</code> input keeps synthetic merge commits out of the review; the action emits file and line annotations (<code>--format github</code>). Action inputs:</p>
+   <table>
+    <thead><tr><th scope="col">Input</th><th scope="col">Meaning</th></tr></thead>
+    <tbody>
+     <tr><td><code>base</code></td><td>Target branch reference or base commit SHA (required).</td></tr>
+     <tr><td><code>head</code></td><td>PR head SHA to review instead of the checked-out commit.</td></tr>
+     <tr><td><code>policy-ref</code></td><td>Trusted commit for <code>.ordnung.toml</code> and <code>ORDNUNG.md</code> (default: <code>base</code>).</td></tr>
+     <tr><td><code>fail-on</code></td><td>Threshold <code>info</code>, <code>warning</code> or <code>error</code> (default: <code>error</code>).</td></tr>
+     <tr><td><code>repro</code></td><td>Absolute path to a trusted regression test definition outside the checkout.</td></tr>
+     <tr><td><code>test-plan</code></td><td>Absolute path to a trusted test plan directory outside the checkout.</td></tr>
+     <tr><td><code>require-tests</code></td><td><code>'true'</code>: exit with code 2 when no test in the specified plan matches.</td></tr>
+     <tr><td><code>llm-config</code></td><td>Absolute path to a trusted external configuration file; enables <code>--llm --config</code>. Leave empty for offline review.</td></tr>
+    </tbody>
+   </table>
+   <p>If your isolated runner already has a trusted <code>ordnung</code> preinstalled, use the <a href="https://github.com/ordframe/ordnung/blob/main/examples/github.yml">preinstalled binary workflow</a> (<code>examples/github.yml</code>) instead. It passes <code>BASE_SHA</code> and <code>HEAD_SHA</code> as environment variables and runs <code>ordnung check --base "$BASE_SHA" --head "$HEAD_SHA" --format github</code>. Do not run pull requests from forks on persistent self-hosted runners.</p>
+
+   <h3>GitLab CI</h3>
+   <p>Copy the <a href="https://github.com/ordframe/ordnung/blob/main/examples/gitlab.yml">GitLab jobs</a> (<code>examples/gitlab.yml</code>) into <code>.gitlab-ci.yml</code>. Use an isolated Bash runner with a trusted, preinstalled <code>ordnung</code> and full Git history (<code>GIT_DEPTH: "0"</code>). The MR job uploads the GitLab Code Quality report even when findings fail the check. Core of the MR job:</p>
+   <div class="terminal line"><code>ordnung check --format gitlab --output gl-code-quality-report.json \
+  --base "$base" --head "$head" --policy-ref "$policy"</code></div>
+   <p>The artifact is wired up like this:</p>
+   <div class="terminal line"><code>artifacts:
+  when: always
+  reports:
+    codequality: gl-code-quality-report.json</code></div>
+   <ul>
+    <li><strong>Merged results and merge trains:</strong> The job requires both branch SHAs (<code>CI_MERGE_REQUEST_SOURCE_BRANCH_SHA</code> and <code>CI_MERGE_REQUEST_TARGET_BRANCH_SHA</code>) and checks the source branch with the target branch's rules. If either SHA is missing, the job aborts with exit code 2.</li>
+    <li><strong>Detached MRs:</strong> Policy comes first from <code>ORDNUNG_POLICY_REF</code> (optional; use only a trustworthily set, locally available target SHA), then from the target branch SHA, otherwise from the merge base. In the last case, recent policy changes from the target branch are missing.</li>
+    <li><strong>Default branch:</strong> <code>ordnung-baseline</code> emits an empty comparison report (<code>[]</code>). The MR report only contains added lines; a full-project baseline would falsely make old issues appear fixed.</li>
+   </ul>
+
+   <h3>AI and tests in CI</h3>
+   <p>The examples need no AI key. In a protected job, enable <a href="#ai">AI review</a> with <code>llm-config</code> in GitHub Actions or <code>ORDNUNG_LLM_CONFIG</code> in GitLab. The configuration file replaces the entire policy, not just the model settings.</p>
+   <p>Independently, select <a href="#tests">regression tests</a> with <code>test-plan</code> in GitHub Actions or <code>ORDNUNG_TEST_PLAN</code> in GitLab. The test plan alone does not enable AI review. Other options include <code>repro</code>, <code>require-tests</code> or <code>ORDNUNG_REQUIRE_TESTS=true</code>, and <code>fail-on</code>.</p>
+   <p>Use trusted absolute paths outside the checkout for both the configuration and the test plan. Keep credentials and untrusted code execution on separate runners. Never expose secrets to workflows or endpoints controlled by the pull request.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --head HEAD --llm --config /trusted/ordnung.toml
+ordnung check --base origin/main --head HEAD --test-plan /trusted/checkout-tests</code></div>
+   <p>The checks need no write permissions. For a single updated PR or MR comment, see <a href="#reports">Reports and formats</a>: publish only from a separate protected job, never with a write token in a PR job.</p>
+  </section>
+
+  <section id="tests">
+   <h2>Tests and regressions</h2>
+   <p>With <code>--test-plan DIR</code> together with <code>--base</code>, ordnung selects trusted regression tests from a reviewed directory outside the checkout and runs each selected test against the merge base and the reviewed head in fresh Docker containers. <code>--require-tests</code> (requires <code>--test-plan</code>) exits with code 2 if the plan selects no tests; at least one match does not mean every change is covered.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --llm --test-plan /trusted/tests
+ordnung check --base origin/main --test-plan /trusted/tests --require-tests</code></div>
+   <p>Selection depends only on the changed paths between the merge base and the reviewed head, never on model output. It also considers deletions, both sides of renames and configuration files, independently of the static check exclusions. The plan directory must be outside the worktree; symlinked plan files and relative paths that leave the plan directory are rejected.</p>
+   <p>Every run re-reads the plan and specs, re-selects tests, re-archives base and head from Git objects and starts fresh containers; nothing is cached between invocations. If the results for base and head differ, both runs are repeated in fresh containers before a fix or regression is reported. Inconsistent repeats are operational errors (exit code 2). Containers run without network (<code>--network=none</code>), without host mounts, with a read-only root filesystem, as an unprivileged user, with 512 MiB RAM and one CPU; images are never pulled automatically (<code>--pull=never</code>).</p>
+
+   <h3>Test plan and test definition</h3>
+   <p>A test plan is a directory containing <code>plan.toml</code> and the specs it lists:</p>
+   <div class="terminal line"><code>version = 1
+tests = ["api.toml", "browser.toml"]</code></div>
+   <p>Each entry is a relative <code>.toml</code> path inside <code>DIR</code>. Every referenced file is a reproduction spec like <a href="https://github.com/ordframe/ordnung/blob/main/examples/repro.toml">examples/repro.toml</a>, extended by <code>paths</code> (a non-empty list of repository-relative glob patterns naming the changed paths the test covers) and optionally <code>rules</code> (explicit AI rule assignments):</p>
+   <div class="terminal line"><code>id = "api-add-zero"
+path = "src/calc.js"
+paths = ["src/calc.js", "src/api/**"]
+rules = ["ai.missing-await"]
+image = "node@sha256:REPLACE_WITH_LOCAL_IMAGE_DIGEST"
+timeout_seconds = 30
+script = '''...'''</code></div>
+   <ul>
+    <li><code>id</code>: unique; <code>[A-Za-z0-9._-]</code> allowed, at most 64 characters.</li>
+    <li><code>path</code>: optional; only assigns the report to a file.</li>
+    <li><code>paths</code>: required in a test plan. A test is selected when at least one pattern matches at least one changed path, including deleted files. <code>*</code> and <code>?</code> never cross <code>/</code>; <code>**</code> matches whole directory levels: <code>src/*.ts</code> matches <code>src/a.ts</code> but not <code>src/deep/a.ts</code>; <code>src/**/*.ts</code> matches both. Patterns are relative, non-empty, at most 256 bytes, use <code>/</code> as separator and must not contain <code>.</code> or <code>..</code> segments, backslashes, control characters, a leading <code>/</code> or a leading <code>!</code>; matching is case-sensitive.</li>
+    <li><code>rules</code>: optional. Each rule starts with <code>ai.</code>, at most 16 per test and 256 per plan. It only affects hint wording on AI findings, never test selection or execution.</li>
+    <li><code>image</code>: digest-pinned and already present locally. <code>timeout_seconds</code> is between 1 and 300. <code>script</code> is a trusted shell script that runs only inside the container.</li>
+   </ul>
+   <p>All specs in the plan are validated when the plan is loaded, even unselected ones; a broken plan is a configuration error (exit code 2). These limits apply:</p>
+   <table>
+    <thead><tr><th scope="col">Limit</th><th scope="col">Value</th></tr></thead>
+    <tbody>
+     <tr><td>Tests per plan</td><td>64</td></tr>
+     <tr><td>Patterns per test / across the plan</td><td>32 / 512</td></tr>
+     <tr><td>Explicit AI rules per test / across the plan</td><td>16 / 256</td></tr>
+     <tr><td>Plan manifest / single spec</td><td>32 KiB each</td></tr>
+     <tr><td>Changed paths considered</td><td>4096</td></tr>
+     <tr><td>Timeout per test</td><td>1–300 seconds</td></tr>
+     <tr><td>Total container time per run</td><td>600 seconds</td></tr>
+    </tbody>
+   </table>
+
+   <h3>Assigning tests to AI findings</h3>
+   <p>A trusted test with <code>rules = ["ai.missing-await"]</code> is shown preferentially next to an AI finding when the rule and file path match. Each AI finding gets at most two short hints: first for explicit assignments (matching rule and path), then for path-only matches. Setup errors (<code>repro.setup</code>) are never linked. Even a matching rule and a failing test do not establish a causal link; the hints are a navigation aid, not proof. Model output is never executed as a test script and never selects tests.</p>
+   <p><code>ordnung check --base origin/main --llm --test-plan /trusted/tests</code> combines AI verification with automatic test selection from trusted tests. Rerun on every new commit; a test for the same file does not prove the cause of an AI finding. <a href="https://github.com/ordframe/ordnung/blob/main/examples/e2e/README.md">API and browser examples</a> live in <code>examples/e2e/README.md</code>; their images contain placeholders instead of real digests and must be replaced with preloaded, digest-pinned images before use.</p>
+
+   <h3>Regression tests with --repro</h3>
+   <p><code>--repro FILE</code> (requires <code>--base</code>, repeatable for several tests) runs the same trusted test definition against the merge base of base and HEAD and against HEAD, using Docker. Use a base that already contains the bug when you want to verify a fix. Uncommitted changes do not count.</p>
+   <div class="terminal line"><code>ordnung check --base origin/main --repro /trusted/add-zero.toml</code></div>
+   <table>
+    <thead><tr><th scope="col">Base</th><th scope="col">HEAD</th><th scope="col">Result</th></tr></thead>
+    <tbody>
+     <tr><td><code>FAIL</code></td><td><code>PASS</code></td><td>Fixed, confirmed by a repeat run</td></tr>
+     <tr><td><code>PASS</code></td><td><code>FAIL</code></td><td>Regression, confirmed by a repeat run</td></tr>
+     <tr><td><code>FAIL</code></td><td><code>FAIL</code></td><td>Still reproducible</td></tr>
+     <tr><td><code>PASS</code></td><td><code>PASS</code></td><td>Not reproduced – no proof of a fix</td></tr>
+    </tbody>
+   </table>
+   <p>The test must end stdout with <code>ORDNUNG:PASS</code> and exit code 0, or with <code>ORDNUNG:FAIL</code> and exit code 42 for <strong>the specific failure under test</strong>. A missing module, timeout, unknown error, missing Docker or an inconsistent repeat run does not count as a fix (exit code 2). Confirmed regressions and still-reproducible failures exit with code 1. Successful repro hints do not trigger a failure even with <code>--fail-on info</code>; independent review findings remain.</p>
+   <p>The test definition never comes from the PR or the AI automatically. The script runs only inside the container, never as a host command. Both revisions are tested without host mounts, network or automatic image downloads. Use a disposable runner without secrets: containers and test markers are no guarantee against manipulated code. The example checks only the behavior it describes, not the whole application.</p>
+   <p>The comparison uses the entire tracked Git tree, <strong>including files matched by <code>exclude</code></strong>. Exclusions only affect static analysis and AI review. Do not store credentials in the Git tree or test script. Each Git revision may produce at most 64 MiB of uncompressed tar; symlinks and submodules are unsupported. Per run, the limits are 512 MiB RAM, one CPU core and the timeout from the test definition (1–300 seconds). The image must work as an unprivileged user; for Rust, PHP and TypeScript, required compilers and dependencies should already be in the image.</p>
+   <p>To prepare, place the <a href="https://github.com/ordframe/ordnung/blob/main/examples/repro.toml">example test</a> <strong>outside</strong> the checkout, replace <code>image</code> with the full name including digest and adapt the concrete failure condition; <code>path</code> is optional and only assigns the report to a file. The digest of an already local image can be printed like this:</p>
+   <div class="terminal line"><code>docker image inspect node:22-bookworm --format '{{index .RepoDigests 0}}'</code></div>
+   <p><strong>GitHub:</strong> pass <code>repro: /trusted/add-zero.toml</code> to the composite action. <strong>GitLab:</strong> append <code>--repro /trusted/add-zero.toml</code> to the check command. With <code>--head</code>, the repro test uses the same contribution state as the diff review, even if the runner checked out a synthetic merge commit. All results appear in the GitLab job log; the Code Quality artifact contains only problems with an assigned file. Make sure a PR cannot modify the test definition, runner configuration or the job itself.</p>
+  </section>
+
+  <section id="limits">
+   <h2>Limits and development</h2>
+   <p>ordnung is a fast pre-commit check for added lines, not a replacement for type checking, application tests or human review. JavaScript and TypeScript are checked per diff hunk with the Oxc syntax tree and a token-based fallback for incomplete fragments; Rust and PHP use local heuristics. There is no complete type or data-flow analysis. Deletion-only changes are not reviewed, AI hints must be verified before you act on them, and neither a second model judgement nor a green test run proves the absence of bugs.</p>
+   <p>For development and before contributing:</p>
+   <div class="terminal line"><code>cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+python3 -m unittest discover -s tools -p 'test_*.py'
+python3 tests/ci/test_ci_pipelines.py
+cargo build --locked --release
+python3 examples/benchmark.py</code></div>
+   <ul>
+    <li><code>python3 tests/ci/test_ci_pipelines.py</code> needs local Git repositories, Bash and PyYAML or Ruby.</li>
+    <li><code>python3 examples/benchmark.py</code> is optional and checks 10,000 synthetic lines without findings.</li>
+    <li>Setup and tests for contributors are in <a href="https://github.com/ordframe/ordnung/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>; report security issues <a href="https://github.com/ordframe/ordnung/blob/main/SECURITY.md">privately</a>.</li>
+    <li>The source code is released under the <a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT License</a>.</li>
+   </ul>
+   <p>Continue reading: <a href="en.html">Home</a> · <a href="docs.html" lang="de" hreflang="de">Dokumentation auf Deutsch</a></p>
+  </section>
+ </article>
+</main>
+<footer><div class="wrap bar"><a class="brand" href="en.html"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a><a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT license ↗</a></div></footer>
+</body>
+</html>

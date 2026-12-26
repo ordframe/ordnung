@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ordnung – Lokales Code-Review für Git-Diffs</title>
+<meta name="description" content="ordnung prüft neue Zeilen in Git-Diffs lokal auf deinem Rechner. Für TypeScript, JavaScript, Rust und PHP.">
+<link rel="icon" href="logo.svg">
+<link rel="alternate" hreflang="en" href="en.html">
+<link rel="alternate" hreflang="de" href="index.html">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="stack.svg" as="image" fetchpriority="high">
+<script defer src="site.js"></script>
+</head>
+<body>
+<header id="oben">
+ <div class="wrap bar">
+  <a class="brand" href="#oben"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a>
+  <nav><a href="#beispiele">Beispiele</a><a href="docs.html">Dokumentation</a><a href="https://github.com/ordframe/ordnung">GitHub ↗</a></nav>
+  <a class="language" lang="en" hreflang="en" href="en.html">English</a>
+ </div>
+</header>
+<main>
+ <section class="hero">
+  <div class="wrap split">
+   <div class="intro">
+    <h1>Code-Review.<br><em>Direkt im Diff.</em></h1>
+    <p>ordnung prüft die neuen Zeilen in deinem Git-Diff vor dem Commit. Die Regeln laufen lokal für TypeScript, JavaScript, Rust und PHP.</p>
+    <div class="actions">
+     <a class="button primary" href="#installation">Jetzt installieren <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+     <a class="button" href="#beispiele"><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Beispiele ansehen</a>
+    </div>
+   </div>
+   <img class="stack" src="stack.svg" alt="" width="640" height="560" fetchpriority="high">
+  </div>
+ </section>
+ <section class="wrap review" id="funktionen">
+  <div>
+   <h2>Den Debugger vergessen?</h2>
+   <p>In Zeile 22 ist ein Haltepunkt stehen geblieben. ordnung zeigt dir die Stelle und schlägt eine Korrektur vor. Dein Code bleibt unverändert.</p>
+  </div>
+  <figure>
+   <figcaption>web/cart.js <span>Beispiel-Diff</span></figcaption>
+   <pre>21    function updateCart(cart) {
+<mark>22  +   debugger;</mark></pre>
+   <div class="finding"><strong>Fehler</strong> <code>js.no-debugger</code><br>Entferne <code>debugger</code> vor dem Commit.</div>
+  </figure>
+ </section>
+ <section class="demo" id="beispiele">
+  <div class="wrap">
+   <h2>ordnung im Terminal</h2>
+   <details open name="commands"><summary>Den nächsten Commit prüfen</summary>
+    <p>Prüft nur die mit <code>git add</code> vorgemerkten Änderungen. In diesem Beispiel reicht eine Warnung für Exit-Code 1.</p>
+    <div class="terminal"><div class="line"><code>ordnung check --staged --fail-on warning</code></div>
+     <pre>Ordnung-Bericht: 3 Beanstandungen (0 Fehler, 3 Warnungen, 0 Hinweise)
+Warnung in app.ts:6 [js.no-console]
+  Ein `console`-Aufruf ist eine Debug-Ausgabe, …
+Warnung in app.ts:7 [js.no-var]
+  `var` ist funktions- statt blockgebunden; …
+[Auszug – Exit-Code 1]</pre>
+    </div>
+   </details>
+   <details name="commands"><summary>Projekt einrichten</summary>
+    <p>Erstellt die Konfiguration und die Projektvorgaben im aktuellen Verzeichnis. Bestehende Dateien werden nicht überschrieben.</p>
+    <div class="terminal"><div class="line"><code>ordnung init</code></div><pre>.ordnung.toml und ORDNUNG.md erstellt.</pre></div>
+   </details>
+   <details name="commands"><summary>Den Branch mit main vergleichen</summary>
+    <p>Prüft den Netto-Diff vom gemeinsamen Vorfahren mit <code>origin/main</code> bis <code>HEAD</code>. Änderungen, die du im selben Branch wieder zurückgenommen hast, zählen nicht.</p>
+    <div class="terminal line"><code>ordnung check --base origin/main</code></div>
+   </details>
+  </div>
+ </section>
+ <section class="wrap review">
+  <div><h2>Welche Regeln gelten im Team?</h2>
+   <p>In <code>.ordnung.toml</code> legst du fest, welche Funde zählen. Hier gilt ein explizites <code>any</code> als Fehler. Bei <code>unwrap()</code> in Rust bekommt das Team eine Warnung.</p></div>
+  <div class="terminal line"><code>[rules]
+"ts.no-explicit-any" = "error"
+"rust.no-unwrap" = "warning"</code></div>
+ </section>
+ <section class="wrap review">
+  <div><h2>Das Review in der CI</h2><p>Checke den letzten Commit des Pull Requests als <code>HEAD</code> aus. Lade auch den Zielbranch <code>origin/main</code> und die gemeinsame Git-Historie. So prüft die Pipeline den Diff des Pull Requests und gibt den Bericht als JSON aus.</p></div>
+  <div><div class="terminal line"><code>ordnung check --base origin/main --head HEAD --format json</code></div>
+   <dl><dt>0</dt><dd>Unter der Fehlerschwelle</dd><dt>1</dt><dd>Schwelle erreicht</dd><dt>2</dt><dd>Prüfung fehlgeschlagen, z. B. wegen ungültiger Konfiguration</dd></dl></div>
+ </section>
+ <section class="privacy"><div class="wrap">
+  <h2>Wann verlässt Code deinen Rechner?</h2>
+  <p>Die lokalen Regeln brauchen kein Netzwerk. Erst mit <code>--llm</code> sendet ordnung Dateipfade, neue Zeilen und Projektvorgaben an das konfigurierte Modell. Je nach Einstellung kommen weitere Codeausschnitte hinzu. Du kannst auch ein lokal betriebenes Modell nutzen.</p>
+ </div></section>
+ <section class="wrap install" id="installation">
+  <h2>ordnung installieren</h2>
+  <p>Für den aktuellen Entwicklungsstand brauchst du Rust Stable, Git mit <code>--no-lazy-fetch</code> und einen C-Compiler. Klone das Projekt und installiere die CLI mit Cargo.</p>
+  <div class="terminal line"><code>git clone https://github.com/ordframe/ordnung.git
+cd ordnung
+cargo install --locked --path .</code></div>
+  <p>Wechsle anschließend in dein eigenes Git-Projekt und prüfe die Änderungen seit dem letzten Commit:</p>
+  <div class="terminal line"><code>ordnung check</code></div>
+ </section>
+ <section class="wrap install faq">
+  <h2>Häufige Fragen</h2>
+  <details><summary>Warum fehlt eine neue Datei?</summary><p>Eine neue Datei taucht erst im Git-Diff auf, wenn du sie mit <code>git add</code> vormerkst.</p></details>
+  <details><summary>Kann ich den Bericht offline lesen?</summary><p>Ja. Mit diesem Befehl erzeugst du eine eigenständige HTML-Datei.</p><div class="terminal line"><code>ordnung check --format html -o review.html</code></div></details>
+  <details><summary>Ist ordnung Open Source?</summary><p>Ja, der Quellcode steht unter der MIT-Lizenz.</p></details>
+  <a href="docs.html">Zur Dokumentation →</a>
+ </section>
+</main>
+<footer><div class="wrap bar"><a class="brand" href="#oben"><img src="logo.svg" width="37" height="37" alt=""><img src="wordmark.svg" width="116" height="30" alt="ordnung"></a><a href="https://github.com/ordframe/ordnung/blob/main/LICENSE">MIT-Lizenz ↗</a></div></footer>
+</body>
+</html>
