@@ -871,7 +871,11 @@ mod tests {
             "HEAD",
             "main",
             &head[..12],
-            &format!("{}0", &head[..39]),
+            &format!(
+                "{}{}",
+                &head[..39],
+                if head.ends_with('0') { '1' } else { '0' }
+            ),
             &"g".repeat(40),
             &tree,
             &blob,
