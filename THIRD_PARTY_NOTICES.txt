@@ -1,6 +1,6 @@
 ================================================================================
 THIRD-PARTY NOTICES
-ordnung 0.1.0
+ordnung 0.1.1
 ================================================================================
 
 ordnung is distributed under the MIT License (see LICENSE). This file

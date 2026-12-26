@@ -23,9 +23,9 @@ Download a binary from [GitHub Releases](https://github.com/ordframe/ordnung/rel
 For example, on **Linux x86-64** with the GitHub CLI installed:
 
 ```sh
-gh release download v0.1.0 -R ordframe/ordnung -p '*x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS
+gh release download v0.1.1 -R ordframe/ordnung -p '*x86_64-unknown-linux-gnu.tar.gz' -p SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS &&
-  tar -xzf ordnung-0.1.0-x86_64-unknown-linux-gnu.tar.gz ordnung &&
+  tar -xzf ordnung-0.1.1-x86_64-unknown-linux-gnu.tar.gz ordnung &&
   install -Dm755 ordnung "$HOME/.local/bin/ordnung"
 "$HOME/.local/bin/ordnung" --version
 ```
@@ -33,7 +33,7 @@ sha256sum --check --ignore-missing SHA256SUMS &&
 Or build from the tagged source with Rust 1.96 or newer and a C toolchain:
 
 ```sh
-cargo install --locked --git https://github.com/ordframe/ordnung.git --tag v0.1.0 ordnung
+cargo install --locked --git https://github.com/ordframe/ordnung.git --tag v0.1.1 ordnung
 ordnung --version
 ```
 
@@ -112,7 +112,7 @@ For a local pre-commit hook, add `ordnung check --staged --fail-on warning` to y
 
 ## GitHub Actions
 
-Save this as `.github/workflows/ordnung.yml`. The composite action builds the reviewer from its own release, not from the pull request. For production, replace `v0.1.0` with the reviewed, full commit SHA.
+Save this as `.github/workflows/ordnung.yml`. The composite action builds the reviewer from its own release, not from the pull request. For production, replace `v0.1.1` with the reviewed, full commit SHA.
 
 ```yaml
 name: Ordnung
@@ -128,7 +128,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ordframe/ordnung@v0.1.0
+      - uses: ordframe/ordnung@v0.1.1
         with:
           base: ${{ github.event.pull_request.base.sha }}
           head: ${{ github.event.pull_request.head.sha }}

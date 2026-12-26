@@ -271,7 +271,10 @@ jobs:
           if ($findings.Count -eq 0) {
             throw "Demo-Prüfung lieferte keine Befunde."
           }
-          Write-Host "$name ist lauffähig."
+          Write-Host "Verified ordnung $env:VERSION on $env:TARGET."
+          # The demo intentionally returns 1 for its findings. Do not let the
+          # Actions PowerShell wrapper propagate that expected native exit code.
+          exit 0
 
       - name: Geprüftes Archiv als Workflow-Artefakt ablegen
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
