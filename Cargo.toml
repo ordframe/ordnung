@@ -1,6 +1,6 @@
 [package]
 name = "ordnung"
-version = "0.1.1"
+version = "0.2.0-dev"
 edition = "2024"
 rust-version = "1.96"
 description = "Diff-based code review for TypeScript, JavaScript, Rust and PHP"
