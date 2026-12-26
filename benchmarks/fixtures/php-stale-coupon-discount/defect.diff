@@ -1,0 +1,35 @@
+diff --git a/src/Cart.php b/src/Cart.php
+new file mode 100644
+--- /dev/null
++++ b/src/Cart.php
+@@ -0,0 +1,30 @@
++<?php
++declare(strict_types=1);
++
++final class Cart
++{
++    private int $subtotalCents = 0;
++    private ?Coupon $coupon = null;
++    private int $discountCents = 0;
++
++    public function __construct(private CouponCatalog $coupons)
++    {
++    }
++
++    // Shoppers often apply a code and then add more items before checkout.
++    public function applyCoupon(string $code): void
++    {
++        $this->coupon = $this->coupons->find($code);
++        $this->discountCents = intdiv($this->subtotalCents * $this->coupon->percent, 100);
++    }
++
++    public function addItem(int $priceCents): void
++    {
++        $this->subtotalCents += $priceCents;
++    }
++
++    public function totalCents(): int
++    {
++        return $this->subtotalCents - $this->discountCents;
++    }
++}

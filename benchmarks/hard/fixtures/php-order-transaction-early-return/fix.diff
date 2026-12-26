@@ -1,0 +1,62 @@
+diff --git a/src/InventoryRepository.php b/src/InventoryRepository.php
+new file mode 100644
+--- /dev/null
++++ b/src/InventoryRepository.php
+@@ -0,0 +1,20 @@
++<?php
++declare(strict_types=1);
++
++final class InventoryRepository
++{
++    public function __construct(private PDO $pdo) {}
++
++    public function reserve(string $sku, int $quantity): bool
++    {
++        if ($quantity <= 0) {
++            throw new InvalidArgumentException('quantity must be positive');
++        }
++
++        $statement = $this->pdo->prepare(
++            'UPDATE inventory SET available = available - ? WHERE sku = ? AND available >= ?'
++        );
++        $statement->execute([$quantity, $sku, $quantity]);
++        return $statement->rowCount() === 1;
++    }
++}
+diff --git a/src/OrderService.php b/src/OrderService.php
+new file mode 100644
+--- /dev/null
++++ b/src/OrderService.php
+@@ -0,0 +1,32 @@
++<?php
++declare(strict_types=1);
++
++final class OrderService
++{
++    public function __construct(
++        private PDO $pdo,
++        private InventoryRepository $inventory,
++    ) {}
++
++    public function placeOrder(string $orderId, string $sku, int $quantity): bool
++    {
++        $this->pdo->beginTransaction();
++        try {
++            $statement = $this->pdo->prepare(
++                'INSERT INTO orders (id, sku, quantity) VALUES (?, ?, ?)'
++            );
++            $statement->execute([$orderId, $sku, $quantity]);
++
++            if (!$this->inventory->reserve($sku, $quantity)) {
++                $this->pdo->rollBack();
++                return false;
++            }
++
++            $this->pdo->commit();
++            return true;
++        } catch (Throwable $exception) {
++            $this->pdo->rollBack();
++            throw $exception;
++        }
++    }
++}

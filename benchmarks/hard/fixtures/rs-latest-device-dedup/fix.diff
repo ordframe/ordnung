@@ -1,0 +1,30 @@
+diff --git a/src/deviceDigest.rs b/src/deviceDigest.rs
+new file mode 100644
+--- /dev/null
++++ b/src/deviceDigest.rs
+@@ -0,0 +1,25 @@
++use std::collections::BTreeMap;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct DeviceEvent {
++    pub device_id: String,
++    pub sequence: u64,
++    pub payload: String,
++}
++
++/// Returns the newest event for each device, ordered by ascending sequence.
++pub fn latest_per_device(events: Vec<DeviceEvent>) -> Vec<DeviceEvent> {
++    let mut newest: BTreeMap<String, DeviceEvent> = BTreeMap::new();
++    for event in events {
++        let should_replace = newest
++            .get(&event.device_id)
++            .map_or(true, |current| event.sequence > current.sequence);
++        if should_replace {
++            newest.insert(event.device_id.clone(), event);
++        }
++    }
++
++    let mut result: Vec<DeviceEvent> = newest.into_values().collect();
++    result.sort_by_key(|event| event.sequence);
++    result
++}

@@ -1,0 +1,31 @@
+diff --git a/src/pricing.ts b/src/pricing.ts
+new file mode 100644
+--- /dev/null
++++ b/src/pricing.ts
+@@ -0,0 +1,9 @@
++export interface Money {
++  amountCents: number;
++  currency: "EUR" | "USD";
++}
++
++export function quoteTotal(subtotalCents: number, currency: Money["currency"]): Money {
++  const feeCents = subtotalCents > 5000 ? 0 : 350;
++  return { amountCents: subtotalCents + feeCents, currency };
++}
+diff --git a/src/checkout.ts b/src/checkout.ts
+new file mode 100644
+--- /dev/null
++++ b/src/checkout.ts
+@@ -0,0 +1,12 @@
++import { quoteTotal } from "./pricing";
++
++export interface CheckoutResult {
++  chargedCents: number;
++}
++
++export function chargeCheckout(cartSubtotalCents: number, currency: "EUR" | "USD"): CheckoutResult {
++  const quote = quoteTotal(cartSubtotalCents, currency);
++  const freeShipping = quote.amountCents >= 7500;
++  const shippingCents = freeShipping ? 0 : 495;
++  return { chargedCents: quote.amountCents + shippingCents };
++}

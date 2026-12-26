@@ -1,0 +1,92 @@
+diff --git a/src/limits.rs b/src/limits.rs
+new file mode 100644
+--- /dev/null
++++ b/src/limits.rs
+@@ -0,0 +1,10 @@
++pub const MAX_BALANCE_CENTS: i64 = 10_000_000;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TransferError {
++    InvalidAmount,
++    SameAccount,
++    UnknownAccount,
++    InsufficientFunds,
++    BalanceLimitExceeded,
++}
+diff --git a/src/wallet.rs b/src/wallet.rs
+new file mode 100644
+--- /dev/null
++++ b/src/wallet.rs
+@@ -0,0 +1,72 @@
++use std::collections::BTreeMap;
++
++use crate::limits::{TransferError, MAX_BALANCE_CENTS};
++
++pub type AccountId = u64;
++
++#[derive(Debug, Default)]
++pub struct WalletBook {
++    balances: BTreeMap<AccountId, i64>,
++}
++
++impl WalletBook {
++    pub fn open(&mut self, account_id: AccountId, opening_cents: i64) -> Result<(), TransferError> {
++        if !(0..=MAX_BALANCE_CENTS).contains(&opening_cents) {
++            return Err(TransferError::InvalidAmount);
++        }
++        self.balances.insert(account_id, opening_cents);
++        Ok(())
++    }
++
++    pub fn balance(&self, account_id: AccountId) -> Option<i64> {
++        self.balances.get(&account_id).copied()
++    }
++
++    /// Moves `amount_cents` from one account to another. A failed transfer
++    /// leaves every balance unchanged.
++    pub fn transfer(
++        &mut self,
++        from: AccountId,
++        to: AccountId,
++        amount_cents: i64,
++    ) -> Result<(), TransferError> {
++        if amount_cents <= 0 {
++            return Err(TransferError::InvalidAmount);
++        }
++        if from == to {
++            return Err(TransferError::SameAccount);
++        }
++
++        let source_balance = self
++            .balances
++            .get(&from)
++            .copied()
++            .ok_or(TransferError::UnknownAccount)?;
++        let target_balance = self
++            .balances
++            .get(&to)
++            .copied()
++            .ok_or(TransferError::UnknownAccount)?;
++        if source_balance < amount_cents {
++            return Err(TransferError::InsufficientFunds);
++        }
++
++        let credited = target_balance
++            .checked_add(amount_cents)
++            .ok_or(TransferError::BalanceLimitExceeded)?;
++        if credited > MAX_BALANCE_CENTS {
++            return Err(TransferError::BalanceLimitExceeded);
++        }
++
++        *self
++            .balances
++            .get_mut(&from)
++            .ok_or(TransferError::UnknownAccount)? = source_balance - amount_cents;
++        *self
++            .balances
++            .get_mut(&to)
++            .ok_or(TransferError::UnknownAccount)? = credited;
++
++        Ok(())
++    }
++}

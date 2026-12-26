@@ -1,0 +1,51 @@
+diff --git a/src/OrderRepository.php b/src/OrderRepository.php
+new file mode 100644
+--- /dev/null
++++ b/src/OrderRepository.php
+@@ -0,0 +1,18 @@
++<?php
++declare(strict_types=1);
++
++final class OrderRepository
++{
++    public function __construct(private PDO $pdo)
++    {
++    }
++
++    public function find(int $id): ?array
++    {
++        $statement = $this->pdo->prepare('SELECT id, total_cents FROM orders WHERE id = ?');
++        $statement->execute([$id]);
++        $row = $statement->fetch(PDO::FETCH_ASSOC);
++
++        return $row === false ? null : $row;
++    }
++}
+diff --git a/src/InvoiceService.php b/src/InvoiceService.php
+new file mode 100644
+--- /dev/null
++++ b/src/InvoiceService.php
+@@ -0,0 +1,23 @@
++<?php
++declare(strict_types=1);
++
++final class InvoiceService
++{
++    public function __construct(private OrderRepository $orders)
++    {
++    }
++
++    public function issue(int $orderId, int $invoiceNumber): array
++    {
++        $order = $this->orders->find($orderId);
++        if ($order === null) {
++            throw new RuntimeException('Order not found');
++        }
++
++        return [
++            'order_id' => $order['id'],
++            'total_cents' => $order['total_cents'],
++            'invoice_number' => $invoiceNumber,
++        ];
++    }
++}

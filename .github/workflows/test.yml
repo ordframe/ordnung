@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -22,8 +23,42 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Exercise GitHub and GitLab workflows locally
         run: python3 tests/ci/test_ci_pipelines.py
+      - name: Check synthetic AI review fixtures and scoring without credentials
+        run: |
+          python3 -m unittest discover -s benchmarks -p 'test_*.py'
+          python3 benchmarks/benchmark.py --ordnung target/debug/ordnung --verify on \
+            --min-recall 1 --min-precision 1 --max-false-alarms 0 \
+            --report "$RUNNER_TEMP/ordnung-offline.json"
+          python3 benchmarks/benchmark.py --ordnung target/debug/ordnung --verify on \
+            --manifest benchmarks/hard/cases.json \
+            --min-recall 1 --min-precision 1 --max-false-alarms 0 \
+            --report "$RUNNER_TEMP/ordnung-hard-offline.json"
+          python3 benchmarks/benchmark.py --ordnung target/debug/ordnung --verify on \
+            --manifest benchmarks/production/cases.json \
+            --min-recall 1 --min-precision 1 --max-false-alarms 0 \
+            --report "$RUNNER_TEMP/ordnung-production-offline.json"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Reproduce each synthetic defect and verify its correction
+        run: |
+          php -r 'exit(extension_loaded("pdo_sqlite") ? 0 : 1);'
+          python3 benchmarks/hard/checks/run_checks.py
+          python3 benchmarks/production/tools/build_suite.py --check
+          python3 benchmarks/production/checks/run_checks.py
+          python3 benchmarks/production/tools/check_isolation.py
       - name: Verify reproduction in real containers
         run: |
           docker pull node:22-bookworm
           export ORDNUNG_NODE_IMAGE="$(docker image inspect node:22-bookworm --format '{{index .RepoDigests 0}}')"
           cargo test --locked --test repro real_docker_smoke -- --ignored --exact
+          cargo test --locked --test repro real_docker_api_e2e -- --ignored --exact
+      - name: Run browser regression inside Docker (manual CI run)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          # Playwright v1.66.1, Ubuntu Noble. Test code uses the bundled browser, not npm.
+          ORDNUNG_BROWSER_IMAGE: mcr.microsoft.com/playwright@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+        run: |
+          docker pull "$ORDNUNG_BROWSER_IMAGE"
+          cargo test --locked --test repro real_docker_browser_e2e -- --ignored --exact

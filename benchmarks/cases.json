@@ -1,0 +1,504 @@
+{
+  "schema_version": 1,
+  "name": "ordnung-ai-review-quality",
+  "description": "Synthetic defect/fix pairs for evaluating ordnung check --llm through its real CLI. Each case has one defect diff and one clean fix diff. Defect locations are ground truth; fix diffs must produce no LLM findings.",
+  "scoring_unit": "case_defect_anchor",
+  "match_policy": "A finding matches a case's single expected defect only when source == \"llm\" and (path, line) equals one of the defect's acceptable locations. At most one LLM finding can match that defect: the first LLM finding at any acceptable location matches (primary or alternative); every later LLM finding is extra output and counts as a false positive, including one at another acceptable location or a duplicate. Every LLM finding in a fix run counts as a false positive. Matching is path/line localization only; semantic agreement is not checked, and report manual_review entries preserve expected and observed text for human inspection.",
+  "negative_policy": "Every fix diff is a clean negative case: any LLM finding on a fix run is a false alarm and prevents the case from counting as resolved.",
+  "cases": [
+    {
+      "id": "ts-refund-missing-await",
+      "title": "Refund flow resolves before the gateway call settles",
+      "language": "typescript",
+      "category": "async",
+      "tags": [
+        "async",
+        "business-logic",
+        "promise",
+        "money"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/refunds.ts"
+      ],
+      "defect_diff": "fixtures/ts-refund-missing-await/defect.diff",
+      "fix_diff": "fixtures/ts-refund-missing-await/fix.diff",
+      "defect": {
+        "summary": "refundOrder starts gateway.refund without awaiting it or checking the receipt. The async function resolves immediately, gateway failures become unhandled rejections, and the caller announces a completed refund too early.",
+        "locations": [
+          {
+            "path": "src/refunds.ts",
+            "line": 8,
+            "code": "  gateway.refund(request.orderId, request.amountCents);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "missing-await-refund",
+          "message": "gateway.refund is started without await, so refundOrder resolves before the capture result is known and rejections are not propagated.",
+          "suggestion": "await gateway.refund(...) and check receipt.accepted before returning."
+        }
+      },
+      "fix_summary": "Await the gateway receipt and throw when the refund was not accepted.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-unit-contract-caller",
+      "title": "Caller treats a Money object as a number after price API change",
+      "language": "typescript",
+      "category": "callers",
+      "tags": [
+        "callers",
+        "multi-file",
+        "business-logic",
+        "contract",
+        "money"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/pricing.ts",
+        "src/checkout.ts"
+      ],
+      "defect_diff": "fixtures/ts-unit-contract-caller/defect.diff",
+      "fix_diff": "fixtures/ts-unit-contract-caller/fix.diff",
+      "defect": {
+        "summary": "quoteTotal now returns a Money object, but chargeCheckout still compares it with a number and adds shipping to it. Both the free-shipping threshold and the charged amount are wrong.",
+        "locations": [
+          {
+            "path": "src/checkout.ts",
+            "line": 9,
+            "code": "  const freeShipping = total >= 7500;"
+          },
+          {
+            "path": "src/checkout.ts",
+            "line": 11,
+            "code": "  return { chargedCents: total + shippingCents };"
+          },
+          {
+            "path": "src/pricing.ts",
+            "line": 8,
+            "code": "  return { amountCents: subtotalCents + feeCents, currency };"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "return-shape-mismatch",
+          "message": "quoteTotal returns a Money object, but the caller compares and adds total as if it were a number.",
+          "suggestion": "Read quote.amountCents in chargeCheckout."
+        }
+      },
+      "fix_summary": "Use quote.amountCents for the threshold comparison and the charged total.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-shared-empty-cart",
+      "title": "newCart returns one shared mutable cart instance",
+      "language": "typescript",
+      "category": "state",
+      "tags": [
+        "state",
+        "shared-mutable-state",
+        "business-logic"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/cartDraft.ts"
+      ],
+      "defect_diff": "fixtures/ts-shared-empty-cart/defect.diff",
+      "fix_diff": "fixtures/ts-shared-empty-cart/fix.diff",
+      "defect": {
+        "summary": "newCart returns the module-level emptyCart object. Every shopper receives the same object and items array, so one addItem call leaks cart items into other shoppers' carts.",
+        "locations": [
+          {
+            "path": "src/cartDraft.ts",
+            "line": 14,
+            "code": "  return emptyCart;"
+          },
+          {
+            "path": "src/cartDraft.ts",
+            "line": 6,
+            "code": "export const emptyCart: CartDraft = { items: [], coupon: null };"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "shared-mutable-cart",
+          "message": "newCart returns the shared module-level object, so items added by one shopper appear in every other cart.",
+          "suggestion": "Return a fresh { items: [], coupon: null } object from newCart."
+        }
+      },
+      "fix_summary": "Return a fresh object and items array from newCart and stop exposing the mutable singleton.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-profile-missing-await",
+      "title": "Request handler reads properties from an unresolved profile Promise",
+      "language": "javascript",
+      "category": "async",
+      "tags": [
+        "async",
+        "callers",
+        "multi-file",
+        "promise",
+        "error-handling"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/profileStore.js",
+        "src/profileHandler.js"
+      ],
+      "defect_diff": "fixtures/js-profile-missing-await/defect.diff",
+      "fix_diff": "fixtures/js-profile-missing-await/fix.diff",
+      "defect": {
+        "summary": "sendProfile calls the async loadProfile without await. profile is a Promise, so profile.name is undefined, the response is sent before loading finishes, and the try/catch cannot catch a rejection from loadProfile.",
+        "locations": [
+          {
+            "path": "src/profileHandler.js",
+            "line": 5,
+            "code": "    const profile = loadProfile(req.params.id);"
+          },
+          {
+            "path": "src/profileHandler.js",
+            "line": 6,
+            "code": "    res.json({ name: profile.name, email: profile.email });"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "missing-await-handler",
+          "message": "loadProfile is async but is not awaited; profile is a Promise, so name and email are undefined and rejections bypass the catch block.",
+          "suggestion": "Use await loadProfile(req.params.id)."
+        }
+      },
+      "fix_summary": "Await loadProfile so the handler uses the loaded profile and the catch block handles failures.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-expire-holds-splice",
+      "title": "Removing held stock during a forward loop leaves expired holds behind",
+      "language": "javascript",
+      "category": "state",
+      "tags": [
+        "state",
+        "mutation",
+        "loop",
+        "edge-case",
+        "business-logic"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/holds.js"
+      ],
+      "defect_diff": "fixtures/js-expire-holds-splice/defect.diff",
+      "fix_diff": "fixtures/js-expire-holds-splice/fix.diff",
+      "defect": {
+        "summary": "expireHolds splices an expired element while iterating forward. The next element shifts into the current index, the loop increments past it, and two adjacent expired holds leave the second hold active.",
+        "locations": [
+          {
+            "path": "src/holds.js",
+            "line": 5,
+            "code": "      holds.splice(index, 1);"
+          },
+          {
+            "path": "src/holds.js",
+            "line": 3,
+            "code": "  for (let index = 0; index < holds.length; index += 1) {"
+          }
+        ],
+        "oracle": {
+          "severity": "warning",
+          "rule": "splice-during-forward-iteration",
+          "message": "Removing holds[index] inside a forward loop skips the element that shifts into index, so adjacent expired holds are not removed.",
+          "suggestion": "Iterate from the end or filter unexpired holds into a new array."
+        }
+      },
+      "fix_summary": "Iterate backwards or rebuild the array without the expired elements.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-free-shipping-boundary",
+      "title": "Free-shipping threshold excludes the exact boundary value",
+      "language": "javascript",
+      "category": "boundary",
+      "tags": [
+        "boundary",
+        "off-by-one",
+        "business-logic",
+        "money"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/shipping.js"
+      ],
+      "defect_diff": "fixtures/js-free-shipping-boundary/defect.diff",
+      "fix_diff": "fixtures/js-free-shipping-boundary/fix.diff",
+      "defect": {
+        "summary": "The policy grants free shipping at 50.00 EUR or more, but shippingCents uses > instead of >=. A discounted subtotal of exactly 5000 cents is charged 495 cents shipping.",
+        "locations": [
+          {
+            "path": "src/shipping.js",
+            "line": 5,
+            "code": "  if (discountedSubtotalCents > FREE_SHIPPING_THRESHOLD_CENTS) {"
+          }
+        ],
+        "oracle": {
+          "severity": "warning",
+          "rule": "threshold-off-by-one",
+          "message": "The strict > comparison charges shipping at exactly 5000 cents even though the policy includes the threshold.",
+          "suggestion": "Use discountedSubtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS."
+        }
+      },
+      "fix_summary": "Use >= so the documented threshold is included.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-negative-refund",
+      "title": "Refund service accepts negative amounts and credits the customer",
+      "language": "php",
+      "category": "boundary",
+      "tags": [
+        "boundary",
+        "validation",
+        "business-logic",
+        "money"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/RefundService.php"
+      ],
+      "defect_diff": "fixtures/php-negative-refund/defect.diff",
+      "fix_diff": "fixtures/php-negative-refund/fix.diff",
+      "defect": {
+        "summary": "RefundService only rejects amounts above the captured total. A zero or negative amount passes the check and reaches credit(); a negative credit takes money from the merchant instead of rejecting the request.",
+        "locations": [
+          {
+            "path": "src/RefundService.php",
+            "line": 13,
+            "code": "        if ($amountCents > $paidCents) {"
+          },
+          {
+            "path": "src/RefundService.php",
+            "line": 17,
+            "code": "        return $this->ledger->credit($orderId, $amountCents);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "missing-lower-bound-validation",
+          "message": "There is no check that amountCents is positive; a negative refund passes the upper-bound check and is sent to credit().",
+          "suggestion": "Throw InvalidArgumentException when amountCents <= 0 before calling credit()."
+        }
+      },
+      "fix_summary": "Reject amounts <= 0 before the upper-bound check.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-nullable-order-caller",
+      "title": "Invoice service indexes a nullable repository result",
+      "language": "php",
+      "category": "callers",
+      "tags": [
+        "callers",
+        "multi-file",
+        "nullable",
+        "business-logic"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/OrderRepository.php",
+        "src/InvoiceService.php"
+      ],
+      "defect_diff": "fixtures/php-nullable-order-caller/defect.diff",
+      "fix_diff": "fixtures/php-nullable-order-caller/fix.diff",
+      "defect": {
+        "summary": "OrderRepository::find returns ?array and yields null for an unknown order. InvoiceService::issue immediately reads $order['id'] and $order['total_cents'] without checking for null, causing a runtime error.",
+        "locations": [
+          {
+            "path": "src/InvoiceService.php",
+            "line": 15,
+            "code": "            'order_id' => $order['id'],"
+          },
+          {
+            "path": "src/InvoiceService.php",
+            "line": 16,
+            "code": "            'total_cents' => $order['total_cents'],"
+          },
+          {
+            "path": "src/InvoiceService.php",
+            "line": 12,
+            "code": "        $order = $this->orders->find($orderId);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "nullable-result-dereference",
+          "message": "find() can return null, but issue() reads order fields without a null check.",
+          "suggestion": "Throw or return early when $order === null before indexing it."
+        }
+      },
+      "fix_summary": "Check for null after find() and handle the missing order explicitly.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-stale-coupon-discount",
+      "title": "Coupon discount is frozen before later cart items are added",
+      "language": "php",
+      "category": "state",
+      "tags": [
+        "state",
+        "stale-cache",
+        "business-logic",
+        "money"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/Cart.php"
+      ],
+      "defect_diff": "fixtures/php-stale-coupon-discount/defect.diff",
+      "fix_diff": "fixtures/php-stale-coupon-discount/fix.diff",
+      "defect": {
+        "summary": "applyCoupon computes discountCents once from the current subtotal. addItem later increases subtotalCents but never recomputes the discount, so items added after applying a percentage coupon are charged in full.",
+        "locations": [
+          {
+            "path": "src/Cart.php",
+            "line": 28,
+            "code": "        return $this->subtotalCents - $this->discountCents;"
+          },
+          {
+            "path": "src/Cart.php",
+            "line": 18,
+            "code": "        $this->discountCents = intdiv($this->subtotalCents * $this->coupon->percent, 100);"
+          },
+          {
+            "path": "src/Cart.php",
+            "line": 23,
+            "code": "        $this->subtotalCents += $priceCents;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "stale-discount-state",
+          "message": "discountCents is calculated from the subtotal at applyCoupon time and never updated by addItem, so the percentage coupon ignores items added afterwards.",
+          "suggestion": "Keep the coupon and compute the discount from the current subtotal in totalCents()."
+        }
+      },
+      "fix_summary": "Store only the coupon and derive the discount from the current subtotal in totalCents().",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-reservation-overflow",
+      "title": "Unchecked u32 price multiplication wraps or panics for bulk orders",
+      "language": "rust",
+      "category": "boundary",
+      "tags": [
+        "boundary",
+        "integer-overflow",
+        "business-logic",
+        "money"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/inventory.rs"
+      ],
+      "defect_diff": "fixtures/rs-reservation-overflow/defect.diff",
+      "fix_diff": "fixtures/rs-reservation-overflow/fix.diff",
+      "defect": {
+        "summary": "reservation_total_cents multiplies two u32 values without an overflow check. For a large quantity and unit price the debug build panics and the release build wraps, producing a far too small total instead of an error.",
+        "locations": [
+          {
+            "path": "src/inventory.rs",
+            "line": 7,
+            "code": "    quantity * unit_price_cents"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "unchecked-u32-overflow",
+          "message": "Multiplying quantity and unit_price_cents as u32 can overflow, wrapping the reservation total in release builds or panicking in debug builds.",
+          "suggestion": "Use quantity.checked_mul(unit_price_cents) and return an error on None."
+        }
+      },
+      "fix_summary": "Use checked_mul and return an error when the total does not fit.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-mutex-guard-across-await",
+      "title": "Async deposit keeps a std MutexGuard alive across an await",
+      "language": "rust",
+      "category": "state",
+      "tags": [
+        "async",
+        "state",
+        "mutex",
+        "send",
+        "rust"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/account.rs"
+      ],
+      "defect_diff": "fixtures/rs-mutex-guard-across-await/defect.diff",
+      "fix_diff": "fixtures/rs-mutex-guard-across-await/fix.diff",
+      "defect": {
+        "summary": "deposit stores a std::sync::MutexGuard in balance and then awaits ledger.append while the guard is still alive. The resulting future is not Send, so it cannot be spawned on a multi-threaded executor, and a slow ledger call keeps the lock held. A failed append also leaves the balance changed.",
+        "locations": [
+          {
+            "path": "src/account.rs",
+            "line": 24,
+            "code": "        let mut balance = self.balance_cents.lock().map_err(|_| \"lock poisoned\")?;"
+          },
+          {
+            "path": "src/account.rs",
+            "line": 26,
+            "code": "        ledger.append(account_id, amount_cents).await?;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "mutex-guard-across-await",
+          "message": "The std::sync::MutexGuard stays alive across ledger.append(...).await, making the future non-Send and holding the lock during I/O; a failed append leaves the balance mutated.",
+          "suggestion": "Await ledger.append first, then lock, update the balance and return."
+        }
+      },
+      "fix_summary": "Await the ledger append before taking the lock and updating the balance.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-ignored-ledger-result",
+      "title": "Settlement reports success when Ledger::post rejects the entry",
+      "language": "rust",
+      "category": "callers",
+      "tags": [
+        "callers",
+        "multi-file",
+        "error-handling",
+        "rust"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/ledger.rs",
+        "src/billing.rs"
+      ],
+      "defect_diff": "fixtures/rs-ignored-ledger-result/defect.diff",
+      "fix_diff": "fixtures/rs-ignored-ledger-result/fix.diff",
+      "defect": {
+        "summary": "BillingService::settle calls Ledger::post and discards its Result. Posting an entry with an empty account id or zero amount fails, but settle still returns Ok with a receipt amount.",
+        "locations": [
+          {
+            "path": "src/billing.rs",
+            "line": 13,
+            "code": "        self.ledger.post(account_id, amount_cents);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "ignored-result",
+          "message": "The Result from self.ledger.post(...) is ignored, so settle returns Ok even when the ledger rejects the entry.",
+          "suggestion": "Propagate the error with self.ledger.post(account_id, amount_cents)?;."
+        }
+      },
+      "fix_summary": "Propagate the post() error with ? before returning the settled amount.",
+      "negative_expectation": "no_llm_findings"
+    }
+  ]
+}

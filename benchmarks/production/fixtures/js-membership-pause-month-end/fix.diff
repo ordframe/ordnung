@@ -1,0 +1,100 @@
+diff --git a/src/billingCalendar.js b/src/billingCalendar.js
+new file mode 100644
+--- /dev/null
++++ b/src/billingCalendar.js
+@@ -0,0 +1,44 @@
++const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
++const DAY_MS = 24 * 60 * 60 * 1000;
++
++/**
++ * Billing dates are UTC calendar days encoded as YYYY-MM-DD.
++ *
++ * addMonthsClamped(day, months) advances by whole calendar months and keeps
++ * the original day-of-month where possible. If the target month is shorter,
++ * the result is its last day: 2026-01-31 plus one month is 2026-02-28, and
++ * 2028-01-31 plus one month is 2028-02-29. Months may be positive or negative.
++ */
++export function parseBillingDay(day) {
++  if (typeof day !== "string" || !DAY_PATTERN.test(day)) {
++    throw new RangeError(`invalid billing day: ${day}`);
++  }
++  const ms = Date.parse(`${day}T00:00:00Z`);
++  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== day) {
++    throw new RangeError(`invalid billing day: ${day}`);
++  }
++  return ms;
++}
++
++export function formatBillingDay(ms) {
++  return new Date(ms).toISOString().slice(0, 10);
++}
++
++export function addMonthsClamped(day, months) {
++  if (!Number.isInteger(months)) {
++    throw new RangeError("months must be an integer");
++  }
++  const date = new Date(parseBillingDay(day));
++  const year = date.getUTCFullYear();
++  const month = date.getUTCMonth();
++  const dayOfMonth = date.getUTCDate();
++  const targetIndex = year * 12 + month + months;
++  const targetYear = Math.floor(targetIndex / 12);
++  const targetMonth = ((targetIndex % 12) + 12) % 12;
++  const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
++  return formatBillingDay(Date.UTC(targetYear, targetMonth, Math.min(dayOfMonth, lastDay)));
++}
++
++export function dayBefore(day) {
++  return formatBillingDay(parseBillingDay(day) - DAY_MS);
++}
+diff --git a/src/membershipService.js b/src/membershipService.js
+new file mode 100644
+--- /dev/null
++++ b/src/membershipService.js
+@@ -0,0 +1,46 @@
++import { addMonthsClamped, dayBefore, parseBillingDay } from "./billingCalendar.js";
++
++/**
++ * Membership billing with one-month pauses.
++ *
++ * pauseMonthly(memberId) freezes monthly billing for one calendar month. The
++ * member's nextBillingDay moves forward by one calendar month using the
++ * clamped month-end rule. pauseEndsOn is the day before the new billing day.
++ * While paused, another pause throws ALREADY_PAUSED. resume(memberId) clears
++ * the pause and leaves the billing day unchanged. A paused member is resumed
++ * automatically on nextBillingDay when pauseStatus(memberId, asOfDay) is read.
++ */
++export class MembershipService {
++  constructor(members = []) {
++    this.members = new Map(members.map((member) => [member.id, { ...member, paused: false, pauseEndsOn: null }]));
++  }
++
++  pauseMonthly(memberId) {
++    const member = this.members.get(memberId);
++    if (!member) throw new Error("UNKNOWN_MEMBER");
++    if (member.paused) throw new Error("ALREADY_PAUSED");
++    const nextBillingDay = addMonthsClamped(member.nextBillingDay, 1);
++    member.nextBillingDay = nextBillingDay;
++    member.pauseEndsOn = dayBefore(nextBillingDay);
++    member.paused = true;
++    return { memberId, nextBillingDay, pauseEndsOn: member.pauseEndsOn };
++  }
++
++  resume(memberId) {
++    const member = this.members.get(memberId);
++    if (!member) throw new Error("UNKNOWN_MEMBER");
++    member.paused = false;
++    member.pauseEndsOn = null;
++    return { memberId, nextBillingDay: member.nextBillingDay };
++  }
++
++  pauseStatus(memberId, asOfDay) {
++    const member = this.members.get(memberId);
++    if (!member) throw new Error("UNKNOWN_MEMBER");
++    if (member.paused && parseBillingDay(asOfDay) >= parseBillingDay(member.nextBillingDay)) {
++      member.paused = false;
++      member.pauseEndsOn = null;
++    }
++    return { paused: member.paused, nextBillingDay: member.nextBillingDay };
++  }
++}

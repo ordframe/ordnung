@@ -1,0 +1,183 @@
+diff --git a/src/allocation.rs b/src/allocation.rs
+new file mode 100644
+--- /dev/null
++++ b/src/allocation.rs
+@@ -0,0 +1,66 @@
++//! FEFO picking planner for warehouse lots.
++//!
++//! A lot with `expires_on` (days since 1970-01-01, UTC) is sellable through
++//! the end of that day: it is usable when `expires_on >= today`. Picks are
++//! planned across usable lots ordered by expiry date ascending, with ties
++//! broken by `lot_id` ascending. Planning is all-or-nothing: if usable lots do
++//! not cover the requested quantity, no picks are returned.
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Lot {
++    pub lot_id: String,
++    pub quantity: u32,
++    pub expires_on: i64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Pick {
++    pub lot_id: String,
++    pub quantity: u32,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum AllocationError {
++    InvalidQuantity,
++    InsufficientStock { requested: u32, available: u64 },
++}
++
++pub fn plan_fefo(
++    requested: u32,
++    lots: &[Lot],
++    today: i64,
++) -> Result<Vec<Pick>, AllocationError> {
++    if requested == 0 {
++        return Err(AllocationError::InvalidQuantity);
++    }
++    let mut usable: Vec<&Lot> = lots
++        .iter()
++        .filter(|lot| lot.expires_on > today && lot.quantity > 0)
++        .collect();
++    usable.sort_by(|left, right| {
++        left.expires_on
++            .cmp(&right.expires_on)
++            .then_with(|| left.lot_id.cmp(&right.lot_id))
++    });
++    let available: u64 = usable.iter().map(|lot| u64::from(lot.quantity)).sum();
++    if available < u64::from(requested) {
++        return Err(AllocationError::InsufficientStock {
++            requested,
++            available,
++        });
++    }
++    let mut remaining = requested;
++    let mut picks = Vec::new();
++    for lot in usable {
++        if remaining == 0 {
++            break;
++        }
++        let take = remaining.min(lot.quantity);
++        picks.push(Pick {
++            lot_id: lot.lot_id.clone(),
++            quantity: take,
++        });
++        remaining -= take;
++    }
++    Ok(picks)
++}
+diff --git a/src/inventory.rs b/src/inventory.rs
+new file mode 100644
+--- /dev/null
++++ b/src/inventory.rs
+@@ -0,0 +1,107 @@
++//! Stock ledger with reservations.
++//!
++//! `on_hand` counts physical units. A reservation moves quantity from
++//! available to reserved without changing on_hand. `confirm` ships a reserved
++//! order: the reservation stops being reserved and on_hand decreases by the
++//! shipped quantity. `release` cancels a reservation and makes its quantity
++//! available again. confirm and release on an unknown or already closed order
++//! return false and leave the ledger unchanged.
++
++use std::collections::HashMap;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum ReservationState {
++    Reserved,
++    Confirmed,
++    Released,
++}
++
++#[derive(Debug, Clone)]
++struct Reservation {
++    sku: String,
++    quantity: u32,
++    state: ReservationState,
++}
++
++#[derive(Debug, Default)]
++pub struct Inventory {
++    on_hand: HashMap<String, u32>,
++    reservations: HashMap<String, Reservation>,
++}
++
++impl Inventory {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    pub fn receive(&mut self, sku: &str, quantity: u32) {
++        *self.on_hand.entry(sku.to_string()).or_insert(0) += quantity;
++    }
++
++    pub fn on_hand(&self, sku: &str) -> u32 {
++        *self.on_hand.get(sku).unwrap_or(&0)
++    }
++
++    pub fn reserved(&self, sku: &str) -> u32 {
++        self.reservations
++            .values()
++            .filter(|reservation| {
++                reservation.sku == sku && reservation.state == ReservationState::Reserved
++            })
++            .map(|reservation| reservation.quantity)
++            .sum()
++    }
++
++    pub fn available(&self, sku: &str) -> u32 {
++        self.on_hand(sku).saturating_sub(self.reserved(sku))
++    }
++
++    pub fn reserve(&mut self, order_id: &str, sku: &str, quantity: u32) -> bool {
++        if quantity == 0
++            || self.reservations.contains_key(order_id)
++            || self.available(sku) < quantity
++        {
++            return false;
++        }
++        self.reservations.insert(
++            order_id.to_string(),
++            Reservation {
++                sku: sku.to_string(),
++                quantity,
++                state: ReservationState::Reserved,
++            },
++        );
++        true
++    }
++
++    pub fn confirm(&mut self, order_id: &str) -> bool {
++        let (sku, quantity) = {
++            let Some(reservation) = self.reservations.get(order_id) else {
++                return false;
++            };
++            if reservation.state != ReservationState::Reserved {
++                return false;
++            }
++            (reservation.sku.clone(), reservation.quantity)
++        };
++        let Some(stock) = self.on_hand.get_mut(&sku) else {
++            return false;
++        };
++        if *stock < quantity {
++            return false;
++        }
++        *stock -= quantity;
++        true
++    }
++
++    pub fn release(&mut self, order_id: &str) -> bool {
++        let Some(reservation) = self.reservations.get_mut(order_id) else {
++            return false;
++        };
++        if reservation.state != ReservationState::Reserved {
++            return false;
++        }
++        reservation.state = ReservationState::Released;
++        true
++    }
++}

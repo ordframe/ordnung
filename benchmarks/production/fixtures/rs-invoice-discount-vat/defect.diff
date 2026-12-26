@@ -1,0 +1,140 @@
+diff --git a/src/discount.rs b/src/discount.rs
+new file mode 100644
+--- /dev/null
++++ b/src/discount.rs
+@@ -0,0 +1,49 @@
++//! Proportional allocation of an order-level discount across merchandise lines.
++//!
++//! Each line's base share is floor(discount_cents * line_subtotal /
++//! order_subtotal). Remaining cents are assigned one each to the lines with
++//! the largest fractional remainders, breaking ties by lower line index. The
++//! returned allocations always sum to discount_cents and require
++//! 0 < discount_cents <= order_subtotal and a non-empty order.
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Line {
++    pub subtotal_cents: u64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum DiscountError {
++    EmptyOrder,
++    DiscountOutOfRange,
++}
++
++pub fn allocate_discount(
++    lines: &[Line],
++    discount_cents: u64,
++) -> Result<Vec<u64>, DiscountError> {
++    if lines.is_empty() {
++        return Err(DiscountError::EmptyOrder);
++    }
++    let subtotal: u128 = lines.iter().map(|line| u128::from(line.subtotal_cents)).sum();
++    if discount_cents == 0 || u128::from(discount_cents) > subtotal {
++        return Err(DiscountError::DiscountOutOfRange);
++    }
++    let discount = u128::from(discount_cents);
++    let mut allocations = Vec::with_capacity(lines.len());
++    let mut remainders: Vec<(u64, usize)> = Vec::with_capacity(lines.len());
++    let mut assigned = 0u64;
++    for (index, line) in lines.iter().enumerate() {
++        let numerator = discount * u128::from(line.subtotal_cents);
++        let base = (numerator / subtotal) as u64;
++        let remainder = (numerator % subtotal) as u64;
++        allocations.push(base);
++        assigned += base;
++        remainders.push((remainder, index));
++    }
++    let leftover = discount_cents - assigned;
++    if leftover > 0 {
++        let last_index = lines.len() - 1;
++        allocations[last_index] += leftover;
++    }
++    Ok(allocations)
++}
+diff --git a/src/tax.rs b/src/tax.rs
+new file mode 100644
+--- /dev/null
++++ b/src/tax.rs
+@@ -0,0 +1,11 @@
++//! Per-line VAT after discount.
++//!
++//! For each line, taxable cents are subtotal_cents minus its allocated
++//! discount_cents. VAT is round-half-up(taxable_cents * rate_bps / 10000),
++//! computed once per line on the discounted taxable base.
++
++pub fn line_vat(subtotal_cents: u64, discount_cents: u64, rate_bps: u32) -> u64 {
++    let taxable_cents = subtotal_cents;
++    let numerator = u128::from(taxable_cents) * u128::from(rate_bps);
++    ((2 * numerator + 10_000) / 20_000) as u64
++}
+diff --git a/src/invoice.rs b/src/invoice.rs
+new file mode 100644
+--- /dev/null
++++ b/src/invoice.rs
+@@ -0,0 +1,65 @@
++use crate::discount::{allocate_discount, DiscountError, Line};
++use crate::tax::line_vat;
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct InvoiceLine {
++    pub sku: String,
++    pub subtotal_cents: u64,
++    pub rate_bps: u32,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct InvoiceTotals {
++    pub discount_cents: u64,
++    pub discount_allocations: Vec<u64>,
++    pub vat_cents: Vec<u64>,
++    pub net_cents: u64,
++    pub vat_total_cents: u64,
++    pub gross_cents: u64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum InvoiceError {
++    EmptyInvoice,
++    DiscountOutOfRange,
++}
++
++pub fn build_invoice(
++    lines: &[InvoiceLine],
++    discount_cents: u64,
++) -> Result<InvoiceTotals, InvoiceError> {
++    if lines.is_empty() {
++        return Err(InvoiceError::EmptyInvoice);
++    }
++    let discount_lines: Vec<Line> = lines
++        .iter()
++        .map(|line| Line {
++            subtotal_cents: line.subtotal_cents,
++        })
++        .collect();
++    let discount_allocations = allocate_discount(&discount_lines, discount_cents).map_err(
++        |error| match error {
++            DiscountError::EmptyOrder => InvoiceError::EmptyInvoice,
++            DiscountError::DiscountOutOfRange => InvoiceError::DiscountOutOfRange,
++        },
++    )?;
++    let vat_cents: Vec<u64> = lines
++        .iter()
++        .zip(&discount_allocations)
++        .map(|(line, discount)| line_vat(line.subtotal_cents, *discount, line.rate_bps))
++        .collect();
++    let net_cents: u64 = lines
++        .iter()
++        .zip(&discount_allocations)
++        .map(|(line, discount)| line.subtotal_cents - discount)
++        .sum();
++    let vat_total_cents: u64 = vat_cents.iter().sum();
++    Ok(InvoiceTotals {
++        discount_cents,
++        discount_allocations,
++        vat_cents,
++        net_cents,
++        vat_total_cents,
++        gross_cents: net_cents + vat_total_cents,
++    })
++}

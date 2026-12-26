@@ -1,0 +1,45 @@
+diff --git a/src/profileRepository.js b/src/profileRepository.js
+new file mode 100644
+--- /dev/null
++++ b/src/profileRepository.js
+@@ -0,0 +1,12 @@
++/**
++ * Persistent profile source used by ProfileCache.
++ *
++ * Implementations return records shaped as
++ * { userId, displayName, revision }. A user's revision increases by one on
++ * every committed profile update.
++ */
++export class ProfileRepository {
++  async fetch(_userId) {
++    throw new Error("ProfileRepository.fetch must be implemented by the host");
++  }
++}
+diff --git a/src/profileCache.js b/src/profileCache.js
+new file mode 100644
+--- /dev/null
++++ b/src/profileCache.js
+@@ -0,0 +1,23 @@
++/**
++ * Request-shared cache for profile records. Readers rely on get() returning
++ * the newest revision that has finished loading.
++ */
++export class ProfileCache {
++  constructor(repository) {
++    this.repository = repository;
++    this.entries = new Map();
++  }
++
++  get(userId) {
++    return this.entries.get(userId) ?? null;
++  }
++
++  async refresh(userId) {
++    const profile = await this.repository.fetch(userId);
++    const current = this.entries.get(userId);
++    if (!current || profile.revision >= current.revision) {
++      this.entries.set(userId, profile);
++    }
++    return this.get(userId);
++  }
++}

@@ -1,0 +1,56 @@
+diff --git a/src/ledgerRepository.js b/src/ledgerRepository.js
+new file mode 100644
+--- /dev/null
++++ b/src/ledgerRepository.js
+@@ -0,0 +1,25 @@
++/**
++ * Orders entries newest first by bookedAt, with id descending as the
++ * tie-breaker. A cursor carries the last (bookedAt, id) pair already seen.
++ */
++export function sortKeyDesc(left, right) {
++  if (left.bookedAt !== right.bookedAt) {
++    return right.bookedAt - left.bookedAt;
++  }
++  return right.id - left.id;
++}
++
++export function isAfterCursor(entry, cursor) {
++  if (entry.bookedAt !== cursor.bookedAt) {
++    return entry.bookedAt < cursor.bookedAt;
++  }
++  return entry.id < cursor.id;
++}
++
++export function listLedgerPage(entries, cursor, limit) {
++  const ordered = [...entries].sort(sortKeyDesc);
++  const remaining = cursor
++    ? ordered.filter((entry) => isAfterCursor(entry, cursor))
++    : ordered;
++  return remaining.slice(0, limit);
++}
+diff --git a/src/ledgerExport.js b/src/ledgerExport.js
+new file mode 100644
+--- /dev/null
++++ b/src/ledgerExport.js
+@@ -0,0 +1,21 @@
++import { listLedgerPage } from "./ledgerRepository.js";
++
++/**
++ * Streams every ledger entry to onPage using the repository's newest-first
++ * (bookedAt, id) order. Returns all delivered entries in delivery order.
++ */
++export async function exportLedger(entries, pageSize, onPage) {
++  const delivered = [];
++  let cursor = null;
++
++  for (;;) {
++    const page = listLedgerPage(entries, cursor, pageSize);
++    if (page.length === 0) {
++      return delivered;
++    }
++    await onPage(structuredClone(page));
++    delivered.push(...page);
++    const last = page[page.length - 1];
++    cursor = { bookedAt: last.bookedAt };
++  }
++}

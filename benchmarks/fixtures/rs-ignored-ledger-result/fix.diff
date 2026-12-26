@@ -1,0 +1,39 @@
+diff --git a/src/ledger.rs b/src/ledger.rs
+new file mode 100644
+--- /dev/null
++++ b/src/ledger.rs
+@@ -0,0 +1,13 @@
++pub struct Ledger;
++
++impl Ledger {
++    pub fn post(&self, account_id: &str, amount_cents: i64) -> Result<(), &'static str> {
++        if account_id.is_empty() {
++            return Err("missing account id");
++        }
++        if amount_cents == 0 {
++            return Err("zero amount");
++        }
++        Ok(())
++    }
++}
+diff --git a/src/billing.rs b/src/billing.rs
+new file mode 100644
+--- /dev/null
++++ b/src/billing.rs
+@@ -0,0 +1,16 @@
++use crate::ledger::Ledger;
++
++pub struct BillingService {
++    ledger: Ledger,
++}
++
++impl BillingService {
++    pub fn new(ledger: Ledger) -> Self {
++        Self { ledger }
++    }
++
++    pub fn settle(&self, account_id: &str, amount_cents: i64) -> Result<u64, &'static str> {
++        self.ledger.post(account_id, amount_cents)?;
++        Ok(amount_cents.unsigned_abs())
++    }
++}

@@ -1,0 +1,58 @@
+diff --git a/src/refundGateway.ts b/src/refundGateway.ts
+new file mode 100644
+--- /dev/null
++++ b/src/refundGateway.ts
+@@ -0,0 +1,19 @@
++export interface RefundInstruction {
++  refundId: string;
++  paymentId: string;
++  amountCents: number;
++}
++
++export interface RefundReceipt {
++  refundId: string;
++  payoutCents: number;
++}
++
++export interface RefundGateway {
++  /**
++   * Disburses the refund. refundId is the idempotency key: repeating the same
++   * refundId returns the original receipt without moving money again, even
++   * when an earlier call timed out after the gateway had recorded it.
++   */
++  refund(instruction: RefundInstruction): Promise<RefundReceipt>;
++}
+diff --git a/src/refundBatch.ts b/src/refundBatch.ts
+new file mode 100644
+--- /dev/null
++++ b/src/refundBatch.ts
+@@ -0,0 +1,29 @@
++import type { RefundGateway, RefundInstruction, RefundReceipt } from "./refundGateway";
++
++export async function submitRefunds(
++  gateway: RefundGateway,
++  instructions: RefundInstruction[],
++  maxAttempts = 3,
++): Promise<RefundReceipt[]> {
++  const receipts: RefundReceipt[] = [];
++
++  for (const instruction of instructions) {
++    let attempt = 1;
++    for (;;) {
++      try {
++        const request = attempt === 1
++          ? instruction
++          : { ...instruction, refundId: `${instruction.refundId}-retry-${attempt}` };
++        receipts.push(await gateway.refund(request));
++        break;
++      } catch (error) {
++        if (attempt >= maxAttempts) {
++          throw error;
++        }
++        attempt += 1;
++      }
++    }
++  }
++
++  return receipts;
++}

@@ -1,0 +1,79 @@
+diff --git a/src/accessPolicy.ts b/src/accessPolicy.ts
+new file mode 100644
+--- /dev/null
++++ b/src/accessPolicy.ts
+@@ -0,0 +1,43 @@
++/**
++ * Access-control rule model for document operations.
++ *
++ * A rule matches a request when all of these hold:
++ * - rule.role is "*" or equals request.role;
++ * - rule.action is "*" or equals request.action;
++ * - rule.resource equals request.resource, or rule.resource ends with ":*" and
++ *   request.resource starts with the prefix through the colon. For example
++ *   "documents:*" matches "documents:read" and "documents:delete", but not
++ *   "documents2:read";
++ * - the rule is active: expiresAtMs is null or expiresAtMs > request.nowMs.
++ * A rule with expiresAtMs exactly equal to nowMs is already expired.
++ */
++export interface AccessRule {
++  readonly effect: "allow" | "deny";
++  readonly role: string;
++  readonly action: string;
++  readonly resource: string;
++  readonly expiresAtMs: number | null;
++}
++
++export interface AccessRequest {
++  readonly role: string;
++  readonly action: string;
++  readonly resource: string;
++  readonly nowMs: number;
++}
++
++export function isRuleActive(rule: AccessRule, nowMs: number): boolean {
++  return rule.expiresAtMs === null || rule.expiresAtMs > nowMs;
++}
++
++export function ruleMatches(rule: AccessRule, request: AccessRequest): boolean {
++  if (!isRuleActive(rule, request.nowMs)) return false;
++  if (rule.role !== "*" && rule.role !== request.role) return false;
++  if (rule.action !== "*" && rule.action !== request.action) return false;
++  if (rule.resource === request.resource) return true;
++  if (rule.resource.endsWith(":*")) {
++    const prefix = rule.resource.slice(0, -1);
++    return request.resource.startsWith(prefix);
++  }
++  return false;
++}
+diff --git a/src/documentAuthorizer.ts b/src/documentAuthorizer.ts
+new file mode 100644
+--- /dev/null
++++ b/src/documentAuthorizer.ts
+@@ -0,0 +1,26 @@
++import { ruleMatches, type AccessRequest, type AccessRule } from "./accessPolicy.ts";
++
++/**
++ * Evaluates document access with explicit deny precedence.
++ *
++ * Access is granted only when at least one active matching rule has effect
++ * "allow" and no active matching rule has effect "deny". Any matching deny
++ * wins over every matching allow, regardless of rule order. A request with
++ * no matching active rule is denied.
++ */
++export class DocumentAuthorizer {
++  private readonly rules: AccessRule[];
++
++  constructor(rules: readonly AccessRule[]) {
++    this.rules = rules.map((rule) => ({ ...rule }));
++  }
++
++  canAccess(request: AccessRequest): boolean {
++    for (const rule of this.rules) {
++      if (ruleMatches(rule, request) && rule.effect === "allow") {
++        return true;
++      }
++    }
++    return false;
++  }
++}

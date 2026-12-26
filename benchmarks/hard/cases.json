@@ -1,0 +1,422 @@
+{
+  "schema_version": 1,
+  "name": "ordnung-ai-review-hard-benchmark",
+  "description": "Separate hard suite of synthetic defect/fix pairs for evaluating ordnung check --llm through its real CLI. Each case has one defect diff and one clean fix diff. Defect locations are ground truth; fix diffs must produce no LLM findings. These cases are independent of benchmarks/cases.json.",
+  "scoring_unit": "case_defect_anchor",
+  "match_policy": "A finding matches a case's single expected defect only when source == \"llm\" and (path, line) equals one of the defect's acceptable locations. At most one LLM finding can match that defect: the first LLM finding at any acceptable location matches (primary or alternative); every later LLM finding is extra output and counts as a false positive, including one at another acceptable location or a duplicate. Every LLM finding in a fix run counts as a false positive. Matching is path/line localization only; semantic agreement is not checked, and report manual_review entries preserve expected and observed text for human inspection.",
+  "negative_policy": "Every fix diff is a clean negative case: any LLM finding on a fix run is a false alarm and prevents the case from counting as resolved.",
+  "cases": [
+    {
+      "id": "js-cache-refresh-out-of-order",
+      "title": "Older profile refresh overwrites a newer cached revision",
+      "language": "javascript",
+      "category": "async",
+      "tags": [
+        "async",
+        "out-of-order",
+        "cache",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/profileRepository.js",
+        "src/profileCache.js"
+      ],
+      "defect_diff": "fixtures/js-cache-refresh-out-of-order/defect.diff",
+      "fix_diff": "fixtures/js-cache-refresh-out-of-order/fix.diff",
+      "defect": {
+        "summary": "ProfileCache.refresh stores every fetch result unconditionally. Two overlapping refreshes for the same user can complete out of order, so a slower fetch of an older revision overwrites the newer revision already in the cache and refresh returns the stale record.",
+        "locations": [
+          {
+            "path": "src/profileCache.js",
+            "line": 17,
+            "code": "    this.entries.set(userId, profile);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "stale-cache-overwrite",
+          "message": "refresh writes the fetched profile without comparing revisions, so an older request that resolves late replaces a newer cached revision and is returned to its caller.",
+          "suggestion": "Keep the cached entry when its revision is newer than the fetched profile, and return the entry that remains in the cache."
+        }
+      },
+      "fix_summary": "Write the fetched profile only when it is at least as new as the cached revision, and return the entry that remains in the cache.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-session-ttl-units",
+      "title": "Session TTL in seconds is added to a millisecond timestamp",
+      "language": "typescript",
+      "category": "units",
+      "tags": [
+        "units",
+        "ttl",
+        "boundary",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/sessionPolicy.ts",
+        "src/sessionService.ts"
+      ],
+      "defect_diff": "fixtures/ts-session-ttl-units/defect.diff",
+      "fix_diff": "fixtures/ts-session-ttl-units/fix.diff",
+      "defect": {
+        "summary": "SessionService.issue adds policy.ttlSeconds directly to a millisecond epoch timestamp without converting to milliseconds. With the 30-minute default, expiresAt is only 1800 ms after issue, so sessions expire almost immediately and every later isActive check fails.",
+        "locations": [
+          {
+            "path": "src/sessionService.ts",
+            "line": 23,
+            "code": "    const expiresAt = nowMs + this.policy.ttlSeconds;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "ttl-unit-mismatch",
+          "message": "ttlSeconds is added to nowMs as if it were milliseconds, so a 1800-second session expires 1800 milliseconds after issue.",
+          "suggestion": "Convert the policy TTL to milliseconds before adding it: nowMs + this.policy.ttlSeconds * 1000."
+        }
+      },
+      "fix_summary": "Convert ttlSeconds to milliseconds before adding it to the epoch timestamp.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-ledger-cursor-tiebreak",
+      "title": "Ledger export cursor drops the id tie-breaker and skips tied entries",
+      "language": "javascript",
+      "category": "pagination",
+      "tags": [
+        "pagination",
+        "sorting",
+        "cursor",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/ledgerRepository.js",
+        "src/ledgerExport.js"
+      ],
+      "defect_diff": "fixtures/js-ledger-cursor-tiebreak/defect.diff",
+      "fix_diff": "fixtures/js-ledger-cursor-tiebreak/fix.diff",
+      "defect": {
+        "summary": "exportLedger resumes after each page with a cursor containing only bookedAt. listLedgerPage expects the (bookedAt, id) pair and treats the missing id as unmatched, so every entry that shares the boundary bookedAt with a smaller id is filtered out and never exported.",
+        "locations": [
+          {
+            "path": "src/ledgerExport.js",
+            "line": 19,
+            "code": "    cursor = { bookedAt: last.bookedAt };"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "incomplete-pagination-cursor",
+          "message": "The page cursor omits id, but the repository's tie-breaker requires it; ledger entries sharing the boundary bookedAt are skipped.",
+          "suggestion": "Store both bookedAt and id from the last delivered entry in the cursor."
+        }
+      },
+      "fix_summary": "Keep the final entry's id in the cursor so paging continues through equal bookedAt values without gaps.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-order-transaction-early-return",
+      "title": "Rejected reservation returns without rolling back the order transaction",
+      "language": "php",
+      "category": "transactions",
+      "tags": [
+        "transactions",
+        "rollback",
+        "pdo",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/InventoryRepository.php",
+        "src/OrderService.php"
+      ],
+      "defect_diff": "fixtures/php-order-transaction-early-return/defect.diff",
+      "fix_diff": "fixtures/php-order-transaction-early-return/fix.diff",
+      "defect": {
+        "summary": "When inventory cannot cover the order, placeOrder returns false before commit or rollback. The PDO transaction stays open with the order INSERT still pending, so the connection cannot start the next order and an external commit would persist the rejected order.",
+        "locations": [
+          {
+            "path": "src/OrderService.php",
+            "line": 21,
+            "code": "                return false;"
+          },
+          {
+            "path": "src/OrderService.php",
+            "line": 20,
+            "code": "            if (!$this->inventory->reserve($sku, $quantity)) {"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "missing-rollback-on-early-return",
+          "message": "The insufficient-stock branch returns inside the transaction without calling rollBack(), leaving the transaction open with the order row pending.",
+          "suggestion": "Call $this->pdo->rollBack() before returning false."
+        }
+      },
+      "fix_summary": "Roll back the transaction before returning false when the inventory reservation fails.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-refund-retry-idempotency",
+      "title": "Refund retry generates a new idempotency key after a timeout",
+      "language": "typescript",
+      "category": "retries",
+      "tags": [
+        "retries",
+        "idempotency",
+        "partial-failure",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/refundGateway.ts",
+        "src/refundBatch.ts"
+      ],
+      "defect_diff": "fixtures/ts-refund-retry-idempotency/defect.diff",
+      "fix_diff": "fixtures/ts-refund-retry-idempotency/fix.diff",
+      "defect": {
+        "summary": "submitRefunds changes refundId on every retry. The gateway makes refundId idempotent, so a timeout returned after the first call was already recorded is sent again under a different key and disburses the refund a second time.",
+        "locations": [
+          {
+            "path": "src/refundBatch.ts",
+            "line": 16,
+            "code": "          : { ...instruction, refundId: `${instruction.refundId}-retry-${attempt}` };"
+          },
+          {
+            "path": "src/refundBatch.ts",
+            "line": 14,
+            "code": "        const request = attempt === 1"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "idempotency-key-changed-on-retry",
+          "message": "Retries replace refundId, so a refund that the gateway recorded before a timeout is submitted as a new refund and paid twice.",
+          "suggestion": "Send the original instruction with the same refundId on every attempt."
+        }
+      },
+      "fix_summary": "Reuse the original instruction and refundId for every attempt so the gateway can deduplicate retries.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-transfer-partial-debit",
+      "title": "Balance-limit error is returned after the source account was debited",
+      "language": "rust",
+      "category": "transactions",
+      "tags": [
+        "transactions",
+        "atomicity",
+        "checked-arithmetic",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/limits.rs",
+        "src/wallet.rs"
+      ],
+      "defect_diff": "fixtures/rs-transfer-partial-debit/defect.diff",
+      "fix_diff": "fixtures/rs-transfer-partial-debit/fix.diff",
+      "defect": {
+        "summary": "transfer debits the source account before validating the destination credit limit. If target_balance plus the amount would exceed MAX_BALANCE_CENTS, the function returns Err(BalanceLimitExceeded) after the source balance has already been reduced.",
+        "locations": [
+          {
+            "path": "src/wallet.rs",
+            "line": 57,
+            "code": "            .ok_or(TransferError::UnknownAccount)? = source_balance - amount_cents;"
+          },
+          {
+            "path": "src/wallet.rs",
+            "line": 58,
+            "code": "        let credited = target_balance"
+          },
+          {
+            "path": "src/wallet.rs",
+            "line": 61,
+            "code": "        if credited > MAX_BALANCE_CENTS {"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "mutation-before-validation",
+          "message": "The source account is debited before the destination limit check, so a BalanceLimitExceeded error still removes funds from the source.",
+          "suggestion": "Compute and validate the checked destination credit before mutating either balance, then apply both updates."
+        }
+      },
+      "fix_summary": "Validate the destination credit and its balance limit before debiting the source or crediting the destination.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-tenant-tax-static-cache",
+      "title": "Static tax-rate cache ignores the tenant and leaks rates between calculators",
+      "language": "php",
+      "category": "state",
+      "tags": [
+        "state-isolation",
+        "cache",
+        "multi-tenant",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/TaxRateProvider.php",
+        "src/TaxCalculator.php"
+      ],
+      "defect_diff": "fixtures/php-tenant-tax-static-cache/defect.diff",
+      "fix_diff": "fixtures/php-tenant-tax-static-cache/fix.diff",
+      "defect": {
+        "summary": "TaxCalculator caches rates in a static array keyed only by region and period. A calculator for another tenant hits the first tenant's cache entry for the same region and period, so tax is computed with the wrong tenant's negotiated rate.",
+        "locations": [
+          {
+            "path": "src/TaxCalculator.php",
+            "line": 19,
+            "code": "        $key = $region . '|' . $period;"
+          },
+          {
+            "path": "src/TaxCalculator.php",
+            "line": 20,
+            "code": "        if (!array_key_exists($key, self::$rates)) {"
+          },
+          {
+            "path": "src/TaxCalculator.php",
+            "line": 6,
+            "code": "    private static array $rates = [];"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "tenant-blind-cache-key",
+          "message": "The static rate cache is shared by all calculator instances and its key omits tenantId, so one tenant receives another tenant's tax rate.",
+          "suggestion": "Use an instance cache and include tenantId together with region and period in the cache key."
+        }
+      },
+      "fix_summary": "Keep rates in an instance cache whose key includes the tenant, region and billing period.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-upload-shared-worker-cursor",
+      "title": "Concurrent chunk workers reserve the same index and duplicate uploads",
+      "language": "javascript",
+      "category": "async",
+      "tags": [
+        "async",
+        "concurrency",
+        "shared-state",
+        "multi-file"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/chunkUploader.js",
+        "src/chunkedUpload.js"
+      ],
+      "defect_diff": "fixtures/js-upload-shared-worker-cursor/defect.diff",
+      "fix_diff": "fixtures/js-upload-shared-worker-cursor/fix.diff",
+      "defect": {
+        "summary": "uploadChunks reads nextIndex before awaiting uploader.put and increments it only after the await returns. With concurrency above one, every initial worker reads the same index, so put receives duplicate indexes, the uploader rejects them, and later parts are never uploaded.",
+        "locations": [
+          {
+            "path": "src/chunkedUpload.js",
+            "line": 12,
+            "code": "      nextIndex += 1;"
+          },
+          {
+            "path": "src/chunkedUpload.js",
+            "line": 11,
+            "code": "      await uploader.put(index, parts[index]);"
+          },
+          {
+            "path": "src/chunkedUpload.js",
+            "line": 10,
+            "code": "      const index = nextIndex;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "cursor-claimed-after-await",
+          "message": "Workers read nextIndex and only increment it after await, so concurrent workers reserve the same chunk index and duplicate or skip parts.",
+          "suggestion": "Reserve the index by incrementing nextIndex before awaiting uploader.put."
+        }
+      },
+      "fix_summary": "Increment nextIndex before awaiting uploader.put so each concurrent worker claims a distinct chunk index.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-latest-device-dedup",
+      "title": "Latest-per-device compaction keeps stale or duplicate events",
+      "language": "rust",
+      "category": "sorting",
+      "tags": [
+        "sorting",
+        "deduplication",
+        "collection",
+        "edge-case"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/deviceDigest.rs"
+      ],
+      "defect_diff": "fixtures/rs-latest-device-dedup/defect.diff",
+      "fix_diff": "fixtures/rs-latest-device-dedup/fix.diff",
+      "defect": {
+        "summary": "latest_per_device sorts events by sequence and then removes adjacent equal device ids with dedup_by. dedup_by removes only adjacent duplicates and keeps the first of each run, which is the oldest event; interleaved events for the same device are not removed at all. The result can retain several events per device and omit the newest event.",
+        "locations": [
+          {
+            "path": "src/deviceDigest.rs",
+            "line": 11,
+            "code": "    events.dedup_by(|left, right| left.device_id == right.device_id);"
+          },
+          {
+            "path": "src/deviceDigest.rs",
+            "line": 10,
+            "code": "    events.sort_by_key(|event| event.sequence);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "adjacent-dedup-assumption",
+          "message": "Sorting by sequence does not group equal device_id values, so dedup_by misses interleaved devices and keeps the oldest event of each adjacent run.",
+          "suggestion": "Keep the highest-sequence event in a per-device map, then collect the map values and sort them by sequence."
+        }
+      },
+      "fix_summary": "Track the highest-sequence event per device in a map before sorting the surviving events by sequence.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-experiment-fork-isolation",
+      "title": "Forked experiment branch shares its assignment map with the original",
+      "language": "rust",
+      "category": "state",
+      "tags": [
+        "state-isolation",
+        "shared-state",
+        "concurrency"
+      ],
+      "multi_file": false,
+      "files": [
+        "src/experimentBranch.rs"
+      ],
+      "defect_diff": "fixtures/rs-experiment-fork-isolation/defect.diff",
+      "fix_diff": "fixtures/rs-experiment-fork-isolation/fix.diff",
+      "defect": {
+        "summary": "ExperimentBranch::fork clones the Arc instead of the assignment map. The new branch and the original therefore share one mutex-protected map, so assignments written through either branch are immediately visible in the other.",
+        "locations": [
+          {
+            "path": "src/experimentBranch.rs",
+            "line": 36,
+            "code": "            assignments: Arc::clone(&self.assignments),"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "shared-state-after-fork",
+          "message": "fork shares the original Arc<Mutex<...>>, so mutations through the branch leak into the original and vice versa.",
+          "suggestion": "Clone the map while holding the lock and store the copy in a new Arc<Mutex<...>>."
+        }
+      },
+      "fix_summary": "Deep-copy the assignment map under the lock into a fresh Arc<Mutex<...>> for the fork.",
+      "negative_expectation": "no_llm_findings"
+    }
+  ]
+}

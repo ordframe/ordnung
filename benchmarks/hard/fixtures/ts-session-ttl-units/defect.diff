@@ -1,0 +1,53 @@
+diff --git a/src/sessionPolicy.ts b/src/sessionPolicy.ts
+new file mode 100644
+--- /dev/null
++++ b/src/sessionPolicy.ts
+@@ -0,0 +1,13 @@
++/**
++ * Session lifetime in seconds. Issued sessions store expiry as a millisecond
++ * epoch timestamp.
++ */
++export const SESSION_TTL_SECONDS = 30 * 60;
++
++export interface SessionPolicy {
++  readonly ttlSeconds: number;
++}
++
++export const defaultSessionPolicy: SessionPolicy = {
++  ttlSeconds: SESSION_TTL_SECONDS,
++};
+diff --git a/src/sessionService.ts b/src/sessionService.ts
+new file mode 100644
+--- /dev/null
++++ b/src/sessionService.ts
+@@ -0,0 +1,30 @@
++import type { SessionPolicy } from "./sessionPolicy";
++
++export interface SessionRecord {
++  token: string;
++  userId: string;
++  expiresAt: number;
++}
++
++export interface TokenFactory {
++  issue(): string;
++}
++
++export class SessionService {
++  private readonly tokens: TokenFactory;
++  private readonly policy: SessionPolicy;
++
++  constructor(tokens: TokenFactory, policy: SessionPolicy) {
++    this.tokens = tokens;
++    this.policy = policy;
++  }
++
++  issue(userId: string, nowMs: number = Date.now()): SessionRecord {
++    const expiresAt = nowMs + this.policy.ttlSeconds;
++    return { token: this.tokens.issue(), userId, expiresAt };
++  }
++
++  static isActive(session: SessionRecord, nowMs: number): boolean {
++    return nowMs < session.expiresAt;
++  }
++}

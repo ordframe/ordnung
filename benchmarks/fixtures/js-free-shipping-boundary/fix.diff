@@ -1,0 +1,14 @@
+diff --git a/src/shipping.js b/src/shipping.js
+new file mode 100644
+--- /dev/null
++++ b/src/shipping.js
+@@ -0,0 +1,9 @@
++const FREE_SHIPPING_THRESHOLD_CENTS = 5000;
++
++// Policy: standard shipping is free when the discounted subtotal is 50.00 EUR or more.
++export function shippingCents(discountedSubtotalCents) {
++  if (discountedSubtotalCents >= FREE_SHIPPING_THRESHOLD_CENTS) {
++    return 0;
++  }
++  return 495;
++}

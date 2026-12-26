@@ -1,0 +1,50 @@
+# Offline/CI base policy for the ordnung AI-review quality benchmark.
+#
+# benchmark.py renders a temporary copy of this file before each run. It
+# replaces the placeholder endpoint/model/auth settings in [llm], adds
+# "[llm] verify = true|false" only when --verify on|off is requested, and
+# disables every rule reported by `ordnung rules` so static findings can never
+# be scored as AI findings.
+#
+# context_bytes is intentionally absent and rejected by benchmark.py: it is a
+# Git-review option and this benchmark feeds synthetic patches through
+# `ordnung check --diff`.
+#
+# verify is intentionally absent so the binary's default applies (currently the
+# two-stage review). To force a mode, run benchmark.py with --verify on or
+# --verify off; the runner then writes exactly one `verify = true` or
+# `verify = false` line into the temporary [llm] table.
+
+fail_on = "info"
+standards_file = "ORDNUNG.md"
+exclude = []
+
+[rules]
+"js.no-debugger" = "off"
+"js.no-console" = "off"
+"js.no-var" = "off"
+"js.no-eval" = "off"
+"js.no-loose-equality" = "off"
+"ts.no-explicit-any" = "off"
+"ts.no-ts-ignore" = "off"
+"php.no-debug" = "off"
+"php.no-eval" = "off"
+"php.no-loose-equality" = "off"
+"php.no-error-suppression" = "off"
+"php.no-create-function" = "off"
+"rust.no-unwrap" = "off"
+"rust.no-dbg" = "off"
+"rust.no-todo" = "off"
+"rust.no-unsafe" = "off"
+"rust.no-panic" = "off"
+
+[llm]
+# Placeholder values; benchmark.py always replaces these in the temporary copy.
+base_url = "http://127.0.0.1:9/v1"
+model = "scripted-offline-oracle"
+api_key_env = ""
+max_input_bytes = 24000
+max_output_tokens = 1600
+timeout_seconds = 30
+reasoning = false
+require_complete = true

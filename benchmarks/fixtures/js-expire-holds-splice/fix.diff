@@ -1,0 +1,15 @@
+diff --git a/src/holds.js b/src/holds.js
+new file mode 100644
+--- /dev/null
++++ b/src/holds.js
+@@ -0,0 +1,10 @@
++export function expireHolds(holds, nowMs) {
++  let removed = 0;
++  for (let index = holds.length - 1; index >= 0; index -= 1) {
++    if (holds[index].expiresAt <= nowMs) {
++      holds.splice(index, 1);
++      removed += 1;
++    }
++  }
++  return removed;
++}

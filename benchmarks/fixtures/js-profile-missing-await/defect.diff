@@ -1,0 +1,27 @@
+diff --git a/src/profileStore.js b/src/profileStore.js
+new file mode 100644
+--- /dev/null
++++ b/src/profileStore.js
+@@ -0,0 +1,7 @@
++export async function loadProfile(userId) {
++  const response = await fetch(`/api/users/${userId}`);
++  if (!response.ok) {
++    throw new Error("profile request failed");
++  }
++  return response.json();
++}
+diff --git a/src/profileHandler.js b/src/profileHandler.js
+new file mode 100644
+--- /dev/null
++++ b/src/profileHandler.js
+@@ -0,0 +1,10 @@
++import { loadProfile } from "./profileStore.js";
++
++export async function sendProfile(req, res) {
++  try {
++    const profile = loadProfile(req.params.id);
++    res.json({ name: profile.name, email: profile.email });
++  } catch (error) {
++    res.status(502).json({ error: "profile unavailable" });
++  }
++}

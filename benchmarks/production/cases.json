@@ -1,0 +1,838 @@
+{
+  "schema_version": 1,
+  "name": "ordnung-ai-review-production-benchmark",
+  "description": "Separate production-style benchmark suite of 16 synthetic PR pairs (16 defect reviews and 16 tricky-but-correct control reviews) for ordnung check --llm. Each case is cross-file, and eight cases carry two independent defects: the primary in case.defect and the second in case.additional_defects (a list of objects with the same shape). Locations are alternative anchors for one defect; anchor sets of different defects within a case are disjoint. All fixtures are new files, so every defect follows from added lines alone. Independent of benchmarks/cases.json and benchmarks/hard/cases.json.",
+  "scoring_unit": "case_defect_anchor",
+  "match_policy": "Every defect (case.defect and each entry of case.additional_defects) is a separate expected finding with its own acceptable (path, line) anchors. A finding matches a defect only when source == \"llm\" and its (path, line) equals one of that defect's anchors. At most one finding can match a given defect: the first finding at any of its anchors. Every other LLM finding counts as a false positive, including extra findings at another anchor of an already matched defect or an anchor of a different defect. Matching is path/line-only; semantic agreement is not checked.",
+  "negative_policy": "Every fix diff is a clean negative case: any LLM finding on a fix run is a false alarm and prevents the case from counting as resolved.",
+  "cases": [
+    {
+      "id": "js-webhook-inbox-outbox",
+      "title": "Duplicate payment webhook delivery and an outbox relay that marks rows published too early",
+      "language": "javascript",
+      "category": "async",
+      "tags": [
+        "async",
+        "concurrency",
+        "idempotency",
+        "outbox",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/paymentLedger.js",
+        "src/webhookInbox.js",
+        "src/eventOutbox.js"
+      ],
+      "defect_diff": "fixtures/js-webhook-inbox-outbox/defect.diff",
+      "fix_diff": "fixtures/js-webhook-inbox-outbox/fix.diff",
+      "defect": {
+        "summary": "WebhookInbox records an event as completed only after awaiting the handler and keeps no in-flight marker. Two concurrent deliveries for the same eventId both pass the completed check and invoke the handler, so the handler runs twice for one event instead of the second delivery returning duplicate while the first is still running.",
+        "locations": [
+          {
+            "path": "src/webhookInbox.js",
+            "line": 19,
+            "code": "    await handler();"
+          },
+          {
+            "path": "src/webhookInbox.js",
+            "line": 20,
+            "code": "    this.completed.add(eventId);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "concurrent-webhook-duplicate",
+          "message": "Completion is recorded only after the awaited handler and there is no in-flight entry, so concurrent deliveries of the same event both run the handler.",
+          "suggestion": "Reserve the event in an in-flight map before awaiting, let concurrent duplicates await that attempt and return duplicate, and clear the in-flight entry on failure."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "EventOutbox.relay sets publishedAt before calling publisher.publish. When the publisher throws a transient error, the row is already excluded from pending() and is never retried, so the payment event is permanently lost while attempts only equals one.",
+          "locations": [
+            {
+              "path": "src/eventOutbox.js",
+              "line": 51,
+              "code": "        row.publishedAt = new Date().toISOString();"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "outbox-marks-published-before-ack",
+            "message": "publishedAt is set before publisher.publish is awaited, so a failed publish leaves the row looking published and pending() never retries it.",
+            "suggestion": "Set publishedAt and record delivery only after publisher.publish resolves; release the in-flight reservation and leave the row un-published when the publisher throws."
+          }
+        }
+      ],
+      "fix_summary": "Track in-flight webhook deliveries so concurrent duplicates never invoke the handler twice, and mark outbox rows published only after the publisher acknowledges them.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-payroll-overtime-proration",
+      "title": "Weekly overtime pays every premium hour at the top tier and salary leave is rounded twice",
+      "language": "javascript",
+      "category": "payroll",
+      "tags": [
+        "payroll",
+        "money",
+        "rounding",
+        "tiers",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/overtimePolicy.js",
+        "src/salaryProration.js",
+        "src/payrollRun.js"
+      ],
+      "defect_diff": "fixtures/js-payroll-overtime-proration/defect.diff",
+      "fix_diff": "fixtures/js-payroll-overtime-proration/fix.diff",
+      "defect": {
+        "summary": "weeklyPayCents pays every minute beyond 40 hours with the 50% premium of the top tier. Minutes between 40 and 50 hours should receive the 25% premium, so an employee working 50 hours is overpaid by 6000 cents at a 24.00 EUR hourly rate.",
+        "locations": [
+          {
+            "path": "src/overtimePolicy.js",
+            "line": 36,
+            "code": "  const overtimeMinutes = Math.max(0, minutes - REGULAR_MINUTES);"
+          },
+          {
+            "path": "src/overtimePolicy.js",
+            "line": 39,
+            "code": "    overtimeMinutes * hourlyRateCents * 50;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "overtime-highest-tier-cliff",
+          "message": "All minutes above 2400 receive the top-tier 50% premium, ignoring the 25% tier for minutes 2400 through 3000.",
+          "suggestion": "Split overtime into the 2400-3000 tier at a 25% premium and the minutes above 3000 at a 50% premium before rounding the weekly total."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "prorateSalaryCents rounds the daily rate to whole cents and then multiplies by attended days. For a 5000.01 EUR salary over 21 scheduled days with 18 attended days it pays 4285.80 EUR instead of the correctly rounded 4285.72 EUR, because rounding happens twice.",
+          "locations": [
+            {
+              "path": "src/salaryProration.js",
+              "line": 20,
+              "code": "  const dailyRateCents = roundRatioHalfUp(monthlyBaseCents, scheduledDays);"
+            },
+            {
+              "path": "src/salaryProration.js",
+              "line": 21,
+              "code": "  return dailyRateCents * attendedDays;"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "proration-rounded-daily-rate",
+            "message": "The daily rate is rounded before multiplication, so proration incurs a second rounding and drifts from round-half-up(salary * attended / scheduled).",
+            "suggestion": "Multiply the monthly base by attendedDays first and round the final ratio once, half-up."
+          }
+        }
+      ],
+      "fix_summary": "Pay overtime progressively at 125% for minutes 2400-3000 and 150% above 3000, and prorate salaried leave with a single half-up rounding of the final amount.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-membership-pause-month-end",
+      "title": "Pausing a membership on the 31st rolls billing into the month after next",
+      "language": "javascript",
+      "category": "calendar",
+      "tags": [
+        "calendar",
+        "month-end",
+        "billing",
+        "boundary"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/billingCalendar.js",
+        "src/membershipService.js"
+      ],
+      "defect_diff": "fixtures/js-membership-pause-month-end/defect.diff",
+      "fix_diff": "fixtures/js-membership-pause-month-end/fix.diff",
+      "defect": {
+        "summary": "addMonthsClamped uses Date.setUTCMonth, which overflows short months instead of clamping. A member billed on 2026-01-31 who pauses one month is moved to 2026-03-03 rather than 2026-02-28, delaying the next billing by three extra days and breaking leap-year February too.",
+        "locations": [
+          {
+            "path": "src/billingCalendar.js",
+            "line": 32,
+            "code": "  date.setUTCMonth(date.getUTCMonth() + months);"
+          },
+          {
+            "path": "src/billingCalendar.js",
+            "line": 33,
+            "code": "  return formatBillingDay(date.getTime());"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "pause-month-end-overflow",
+          "message": "setUTCMonth rolls a day that does not exist in the target month into the next month, so month-end billing dates advance several days too far instead of clamping.",
+          "suggestion": "Compute the target year and month, cap the original day-of-month at the target month's last day, and format that UTC date."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Clamp the moved billing day to the last day of the target month when a pause adds one calendar month.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-reorder-lead-time-business-days",
+      "title": "Reorder point treats a business-day lead time as calendar days across the weekend",
+      "language": "javascript",
+      "category": "forecasting",
+      "tags": [
+        "calendar",
+        "business-days",
+        "inventory",
+        "boundary"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/calendar.js",
+        "src/reorderPolicy.js"
+      ],
+      "defect_diff": "fixtures/js-reorder-lead-time-business-days/defect.diff",
+      "fix_diff": "fixtures/js-reorder-lead-time-business-days/fix.diff",
+      "defect": {
+        "summary": "planReorder adds leadTimeBusinessDays as calendar days via addCalendarDays and then counts business days until that earlier date. For an order placed Friday with a two-day lead time, delivery is computed as Sunday and only Friday's demand is covered; the weekend shortens the projected lead-time demand, so the SKU falls below safety stock without triggering a reorder.",
+        "locations": [
+          {
+            "path": "src/reorderPolicy.js",
+            "line": 33,
+            "code": "  const deliveryDay = addCalendarDays(today, leadTimeBusinessDays);"
+          },
+          {
+            "path": "src/reorderPolicy.js",
+            "line": 1,
+            "code": "import { addCalendarDays, businessDaysBetween } from \"./calendar.js\";"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "lead-time-uses-calendar-days",
+          "message": "The delivery day is advanced by calendar days, so weekend days shorten the business-day window used for lead-time demand and understate the reorder point.",
+          "suggestion": "Use addBusinessDays(today, leadTimeBusinessDays) before counting business days in [today, deliveryDay)."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Compute the delivery day with addBusinessDays and count business days in the half-open [today, deliveryDay) interval.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "js-store-credit-tender-expiry",
+      "title": "Store-credit tender consumes grants by issue date instead of earliest expiry",
+      "language": "javascript",
+      "category": "ordering",
+      "tags": [
+        "ordering",
+        "expiry",
+        "store-credit",
+        "boundary"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/creditWallet.js",
+        "src/tenderPlanner.js"
+      ],
+      "defect_diff": "fixtures/js-store-credit-tender-expiry/defect.diff",
+      "fix_diff": "fixtures/js-store-credit-tender-expiry/fix.diff",
+      "defect": {
+        "summary": "planStoreCreditTender sorts usable grants by issuedOn and id, ignoring expiresOn. Credit issued earlier but valid for months is consumed first, while a later-issued grant expiring this month is left unused and then expires, destroying customer credit even though the earliest-expiring grant should have been spent first.",
+        "locations": [
+          {
+            "path": "src/tenderPlanner.js",
+            "line": 20,
+            "code": "    return left.issuedOn.localeCompare(right.issuedOn) || left.id.localeCompare(right.id);"
+          },
+          {
+            "path": "src/tenderPlanner.js",
+            "line": 19,
+            "code": "  const ordered = wallet.usable(asOfDay).slice().sort((left, right) => {"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "store-credit-consumes-by-issue-date",
+          "message": "Usable grants are ordered by issue date rather than expiry date, so a longer-lived grant is consumed while an earlier-expiring grant is left to expire.",
+          "suggestion": "Sort usable grants by expiresOn ascending, breaking ties by issuedOn and then id."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Order usable store-credit grants by expiresOn, then issuedOn, then id before consuming them.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-booking-stay-cancellation",
+      "title": "Back-to-back hotel stays conflict and late cancellation charges the whole stay",
+      "language": "typescript",
+      "category": "bookings",
+      "tags": [
+        "dates",
+        "half-open-interval",
+        "cancellation",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/stayCalendar.ts",
+        "src/cancellationPolicy.ts",
+        "src/bookingService.ts"
+      ],
+      "defect_diff": "fixtures/ts-booking-stay-cancellation/defect.diff",
+      "fix_diff": "fixtures/ts-booking-stay-cancellation/fix.diff",
+      "defect": {
+        "summary": "staysOverlap uses <= for both comparisons, so a stay is treated as overlapping another when one checks out on the day the other checks in. A room with a 2026-05-10 to 2026-05-13 booking rejects a valid 2026-05-13 to 2026-05-15 arrival with ROOM_UNAVAILABLE.",
+        "locations": [
+          {
+            "path": "src/stayCalendar.ts",
+            "line": 37,
+            "code": "    parseDay(a.checkIn) <= parseDay(b.checkOut) &&"
+          },
+          {
+            "path": "src/stayCalendar.ts",
+            "line": 38,
+            "code": "    parseDay(b.checkIn) <= parseDay(a.checkOut)"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "stay-overlap-includes-checkout",
+          "message": "Overlap is tested inclusively at checkOut, so back-to-back stays where one checks out on the other's check-in day are reported as conflicting.",
+          "suggestion": "Use strict inequalities: a.checkIn < b.checkOut && b.checkIn < a.checkOut."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "For a cancellation after the 48-hour free window but before check-in, cancellationFeeCents returns the full stay total instead of one night. A three-night booking cancelled 47 hours before arrival is charged three nights' fee rather than the contracted one-night fee.",
+          "locations": [
+            {
+              "path": "src/cancellationPolicy.ts",
+              "line": 30,
+              "code": "    const lateFeeCents = booking.nightlyRateCents * nights(booking.stay);"
+            },
+            {
+              "path": "src/cancellationPolicy.ts",
+              "line": 31,
+              "code": "    return lateFeeCents;"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "late-cancellation-charges-total-stay",
+            "message": "The after-deadline, before-check-in branch charges the total price of all nights instead of the single-night late cancellation fee.",
+            "suggestion": "Return booking.nightlyRateCents for requests strictly before check-in after the free window."
+          }
+        }
+      ],
+      "fix_summary": "Use strict overlap comparisons for half-open stays so checkout day can be the next check-in, and charge one night (not the full stay) for cancellations after the 48-hour deadline but before check-in.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-insurance-deductible-benefit-cap",
+      "title": "Claim coinsurance is applied before the deductible and the annual benefit cap is overwritten per claim",
+      "language": "typescript",
+      "category": "insurance",
+      "tags": [
+        "money",
+        "deductible",
+        "aggregate-cap",
+        "state",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/policyTerms.ts",
+        "src/claimAssessment.ts",
+        "src/benefitLedger.ts"
+      ],
+      "defect_diff": "fixtures/ts-insurance-deductible-benefit-cap/defect.diff",
+      "fix_diff": "fixtures/ts-insurance-deductible-benefit-cap/fix.diff",
+      "defect": {
+        "summary": "assessClaim computes coinsurance on the full eligible expense and then subtracts the deductible, instead of subtracting the deductible before applying the coverage percentage. On a 2000.00 EUR claim with a 500.00 EUR deductible and 80% coverage, it approves 1100.00 EUR instead of 1200.00 EUR.",
+        "locations": [
+          {
+            "path": "src/claimAssessment.ts",
+            "line": 31,
+            "code": "  const coinsuredCents = roundRatioHalfUp(eligibleCents * terms.coverageBps, 10000);"
+          },
+          {
+            "path": "src/claimAssessment.ts",
+            "line": 32,
+            "code": "  const rawBenefitCents = Math.max(0, coinsuredCents - deductibleAppliedCents);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "coinsurance-before-deductible",
+          "message": "Coinsurance is calculated on eligibleCents before the deductible is removed, so the member share and insurer benefit are wrong whenever coverage is below 100%.",
+          "suggestion": "Apply coverageBps to coveredCents (eligible minus deductible applied), then round half-up."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "BenefitLedger.adjudicate assigns this.paidCents = paidBenefitCents instead of adding to it. After an initial 600.00 EUR benefit and a second claim limited to the remaining 400.00 EUR, paidToDateCents falls back to 400.00 EUR and a third claim is paid another 300.00 EUR, exceeding the 1000.00 EUR annual limit.",
+          "locations": [
+            {
+              "path": "src/benefitLedger.ts",
+              "line": 52,
+              "code": "    this.paidCents = paidBenefitCents;"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "annual-cap-overwritten-not-accumulated",
+            "message": "The year-to-date paid amount is replaced by the current claim's payment rather than incremented, so the remaining annual limit resets and total benefits exceed the cap.",
+            "suggestion": "Accumulate this.paidCents += paidBenefitCents before computing later remaining limits."
+          }
+        }
+      ],
+      "fix_summary": "Subtract the remaining deductible from eligible expense before applying coinsurance, and add each paid benefit to (rather than replace) the policy-year paid total.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-vat-group-rounding",
+      "title": "VAT on gross prices is rounded line by line instead of once per rate group",
+      "language": "typescript",
+      "category": "tax",
+      "tags": [
+        "tax",
+        "rounding",
+        "grouping",
+        "money"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/invoiceLines.ts",
+        "src/vatSummary.ts"
+      ],
+      "defect_diff": "fixtures/ts-vat-group-rounding/defect.diff",
+      "fix_diff": "fixtures/ts-vat-group-rounding/fix.diff",
+      "defect": {
+        "summary": "summarizeVat calculates and rounds VAT for each line separately, then adds the rounded amounts per rate. Three 1.00 EUR lines at 7% yield 0.21 EUR VAT line by line but only 0.20 EUR when the 3.00 EUR group is rounded once, so group VAT, net and the customer invoice differ from the contracted group calculation.",
+        "locations": [
+          {
+            "path": "src/vatSummary.ts",
+            "line": 42,
+            "code": "    const vatCents = roundRatioHalfUp(line.grossCents * line.rateBps, 10000 + line.rateBps);"
+          },
+          {
+            "path": "src/vatSummary.ts",
+            "line": 43,
+            "code": "    vatByRate.set(line.rateBps, (vatByRate.get(line.rateBps) ?? 0) + vatCents);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "vat-rounded-per-line",
+          "message": "VAT is rounded for each invoice line and the rounded values are accumulated, instead of pooling each VAT rate group and rounding the group VAT once.",
+          "suggestion": "Use each rate group's combined grossCents in the VAT formula, round once per group, and derive netCents as grossCents minus vatCents."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Pool gross amounts by VAT rate and round VAT once per rate group before deriving net amounts.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-checkout-rate-limit-boundary",
+      "title": "Sliding-window rate limiter keeps requests that sit exactly on the window boundary",
+      "language": "typescript",
+      "category": "rate-limiting",
+      "tags": [
+        "time",
+        "boundary",
+        "sliding-window",
+        "rate-limit"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/slidingWindow.ts",
+        "src/checkoutRatePolicy.ts"
+      ],
+      "defect_diff": "fixtures/ts-checkout-rate-limit-boundary/defect.diff",
+      "fix_diff": "fixtures/ts-checkout-rate-limit-boundary/fix.diff",
+      "defect": {
+        "summary": "SlidingWindow evicts only timestamps strictly older than cutoff (shift while < cutoff), so an entry exactly windowMs old still occupies a slot. With limit 2 and a 1000 ms window, requests at t=0 and t=500 cause a valid request at t=1000 to be denied with retryAfterMs 0, although t=0 has just left the half-open window (0, 1000].",
+        "locations": [
+          {
+            "path": "src/slidingWindow.ts",
+            "line": 46,
+            "code": "    while (this.admitted.length > 0 && this.admitted[0] < cutoff) {"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "sliding-window-retains-cutoff",
+          "message": "Entries equal to the cutoff are retained even though the window (nowMs - windowMs, nowMs] excludes them, so requests at the boundary are wrongly rejected (with a zero retry delay).",
+          "suggestion": "Evict every admitted timestamp <= nowMs - windowMs before checking capacity."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Evict admitted timestamps at or before nowMs - windowMs so the window is half-open (cutoff, nowMs].",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "ts-document-acl-deny-precedence",
+      "title": "Document authorizer grants access on the first allow rule and bypasses explicit deny",
+      "language": "typescript",
+      "category": "authorization",
+      "tags": [
+        "access-control",
+        "wildcards",
+        "expiry",
+        "deny-overrides"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/accessPolicy.ts",
+        "src/documentAuthorizer.ts"
+      ],
+      "defect_diff": "fixtures/ts-document-acl-deny-precedence/defect.diff",
+      "fix_diff": "fixtures/ts-document-acl-deny-precedence/fix.diff",
+      "defect": {
+        "summary": "DocumentAuthorizer.canAccess returns true as soon as any matching allow rule is seen and never evaluates later or competing deny rules. An editor with a wildcard allow on documents:* and an explicit deny on documents:delete is therefore allowed to delete, even when the deny rule appears before or after the allow.",
+        "locations": [
+          {
+            "path": "src/documentAuthorizer.ts",
+            "line": 20,
+            "code": "      if (ruleMatches(rule, request) && rule.effect === \"allow\") {"
+          },
+          {
+            "path": "src/documentAuthorizer.ts",
+            "line": 21,
+            "code": "        return true;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "allow-short-circuits-before-deny",
+          "message": "The loop returns true on the first matching allow and ignores all deny rules, so explicit denies fail to block allowed roles and actions.",
+          "suggestion": "Evaluate every matching rule, return false on any matching deny, and return true only after the loop if at least one allow matched."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Scan every matching rule, reject immediately on any matching deny, and grant only if at least one allow matched.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-procurement-budget-encumbrance",
+      "title": "Purchase order approval rejects the exact budget and cancellation fails to release encumbrance",
+      "language": "php",
+      "category": "transactions",
+      "tags": [
+        "budget",
+        "encumbrance",
+        "sqlite",
+        "status-mismatch",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/BudgetLedger.php",
+        "src/PurchaseOrderService.php"
+      ],
+      "defect_diff": "fixtures/php-procurement-budget-encumbrance/defect.diff",
+      "fix_diff": "fixtures/php-procurement-budget-encumbrance/fix.diff",
+      "defect": {
+        "summary": "PurchaseOrderService.approve rejects an amount equal to the remaining budget because it checks amountCents >= remaining. A PO for exactly the 1000.00 EUR left in a department cannot be approved, although the contract allows encumbrances up to and including remaining budget.",
+        "locations": [
+          {
+            "path": "src/PurchaseOrderService.php",
+            "line": 46,
+            "code": "            if ($amountCents >= $remaining) {"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "budget-boundary-rejects-exact-remaining",
+          "message": "The budget check uses >=, so spending the exact remaining budget is rejected as over budget.",
+          "suggestion": "Reject only when amountCents > remaining so equality is allowed."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "releaseEncumbrance writes status 'released', but remainingCents filters with e.status <> 'cancelled'. A released row therefore still counts as consuming budget: after a 500.00 EUR PO is cancelled from a 1000.00 EUR budget, remainingCents still reports 500.00 EUR instead of 1000.00 EUR and new purchases remain blocked.",
+          "locations": [
+            {
+              "path": "src/BudgetLedger.php",
+              "line": 54,
+              "code": "                 ON e.department = b.department AND e.status <> 'cancelled'"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "encumbrance-release-status-mismatch",
+            "message": "The remaining-budget query excludes status 'cancelled', while releaseEncumbrance stores 'released'; released encumbrances continue to consume budget.",
+            "suggestion": "Exclude e.status = 'released' (or use the same shared status constant in both queries)."
+          }
+        }
+      ],
+      "fix_summary": "Allow an encumbrance equal to the remaining budget and make remainingCents ignore rows whose status is 'released', matching the status written by releaseEncumbrance.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-payment-capture-refunds",
+      "title": "Capture idempotency keys collide across merchants and refunds ignore earlier partial refunds",
+      "language": "php",
+      "category": "payments",
+      "tags": [
+        "payments",
+        "idempotency",
+        "multi-tenant",
+        "cumulative-refund",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/PaymentLedger.php",
+        "src/PaymentService.php",
+        "src/RefundService.php"
+      ],
+      "defect_diff": "fixtures/php-payment-capture-refunds/defect.diff",
+      "fix_diff": "fixtures/php-payment-capture-refunds/fix.diff",
+      "defect": {
+        "summary": "PaymentService.capture stores idempotency results under the bare idempotencyKey instead of merchantId plus key. After merchant m-100 captures charge ch-a with key cap-1, merchant m-200 sending cap-1 for its own charge ch-b receives m-100's cached result; ch-b is never captured.",
+        "locations": [
+          {
+            "path": "src/PaymentService.php",
+            "line": 43,
+            "code": "        $key = $idempotencyKey;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "capture-idempotency-key-not-merchant-scoped",
+          "message": "The idempotency cache key omits merchantId, so merchants sharing a common key string receive each other's capture result and skip their own capture.",
+          "suggestion": "Scope stored capture results by both merchantId and idempotencyKey."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "RefundService compares each requested refund only with the charge's capturedCents, ignoring refundedCents already paid back. On a 10.00 EUR capture, a 6.00 EUR refund followed by a 5.00 EUR refund is accepted, bringing total refunds to 11.00 EUR above the captured amount.",
+          "locations": [
+            {
+              "path": "src/RefundService.php",
+              "line": 36,
+              "code": "        $capturedCents = $charge['capturedCents'];"
+            },
+            {
+              "path": "src/RefundService.php",
+              "line": 37,
+              "code": "        if ($amountCents > $capturedCents) {"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "refund-ignores-previous-partial-refunds",
+            "message": "Each refund is checked against the full captured amount rather than the remaining refundable balance, so successive partial refunds can exceed the capture.",
+            "suggestion": "Compare the request with capturedCents - refundedCents, then re-read remaining after posting."
+          }
+        }
+      ],
+      "fix_summary": "Namespace capture idempotency keys by merchant and validate each refund against captured minus already refunded cents.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "php-revenue-report-split-payments",
+      "title": "Monthly revenue report joins payments and multiplies order lines for split payments",
+      "language": "php",
+      "category": "reporting",
+      "tags": [
+        "sql",
+        "sqlite",
+        "aggregation",
+        "revenue",
+        "reporting"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/OrderRepository.php",
+        "src/RevenueReport.php"
+      ],
+      "defect_diff": "fixtures/php-revenue-report-split-payments/defect.diff",
+      "fix_diff": "fixtures/php-revenue-report-split-payments/fix.diff",
+      "defect": {
+        "summary": "RevenueReport.netRevenueCents joins the payments table and keeps only settled payments per order. An April order with two lines totalling 125.00 EUR and two settled split payments (50.00 EUR and 75.00 EUR) is counted twice, inflating that order to 250.00 EUR; paid orders without a settled payment row are dropped entirely.",
+        "locations": [
+          {
+            "path": "src/RevenueReport.php",
+            "line": 36,
+            "code": "            JOIN payments p ON p.order_id = o.id AND p.status = 'settled'"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "split-payments-duplicate-revenue",
+          "message": "Joining each order to all of its settled payments multiplies every order line by the number of settled payments, so split-paid orders inflate monthly revenue.",
+          "suggestion": "Report from orders and order_lines only (or aggregate payments separately before joining); do not multiply merchandise lines by payment rows."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Aggregate order lines for paid orders in the month without joining the payments table.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-warehouse-fefo-reservation",
+      "title": "Stock expiring today is excluded from FEFO picking and confirmed reservations stay reserved",
+      "language": "rust",
+      "category": "inventory",
+      "tags": [
+        "inventory",
+        "fefo",
+        "expiry",
+        "reservation-state",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/allocation.rs",
+        "src/inventory.rs"
+      ],
+      "defect_diff": "fixtures/rs-warehouse-fefo-reservation/defect.diff",
+      "fix_diff": "fixtures/rs-warehouse-fefo-reservation/fix.diff",
+      "defect": {
+        "summary": "plan_fefo filters lots with expires_on > today, so a lot whose expires_on equals today is treated as expired even though it is sellable through the end of that day. With 3 units expiring today and 5 units expiring tomorrow, a request for 4 units picks only from the later lot (or fails for 8 units) instead of consuming today's 3 units first.",
+        "locations": [
+          {
+            "path": "src/allocation.rs",
+            "line": 38,
+            "code": "        .filter(|lot| lot.expires_on > today && lot.quantity > 0)"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "expired-today-lot-excluded",
+          "message": "The FEFO filter requires expires_on strictly greater than today, excluding lots that are still usable on their expiry day.",
+          "suggestion": "Keep lots where expires_on >= today and quantity > 0."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "Inventory.confirm decrements on_hand by the shipped quantity but does not change the reservation state to Confirmed. The shipped quantity still counts as reserved, so available() deducts it twice: shipping 4 of 10 units reports on_hand 6, reserved 4 and available 2 instead of available 6, and a second confirm ships the same order again.",
+          "locations": [
+            {
+              "path": "src/inventory.rs",
+              "line": 93,
+              "code": "        *stock -= quantity;"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "confirm-leaves-reservation-reserved",
+            "message": "confirm ships stock without marking the reservation Confirmed, so the reservation stays counted as reserved and availability is reduced twice.",
+            "suggestion": "Set the reservation's state to Confirmed when on_hand is reduced."
+          }
+        }
+      ],
+      "fix_summary": "Treat expires_on == today as still sellable in the FEFO planner and mark a shipped reservation Confirmed so its quantity is not deducted from availability twice.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-invoice-discount-vat",
+      "title": "Discount remainder goes to the last line and VAT ignores allocated line discounts",
+      "language": "rust",
+      "category": "tax",
+      "tags": [
+        "money",
+        "largest-remainder",
+        "discount-allocation",
+        "vat",
+        "multi-defect"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/discount.rs",
+        "src/tax.rs",
+        "src/invoice.rs"
+      ],
+      "defect_diff": "fixtures/rs-invoice-discount-vat/defect.diff",
+      "fix_diff": "fixtures/rs-invoice-discount-vat/fix.diff",
+      "defect": {
+        "summary": "allocate_discount gives all leftover cents to the final line instead of distributing them by largest fractional remainder. For three equal lines of 19.99 EUR with a 1.00 EUR discount, the exact shares are 33.33 cents each; the contract assigns the extra cent to line 0 ([34, 33, 33]), but the code assigns it to line 2 ([33, 33, 34]).",
+        "locations": [
+          {
+            "path": "src/discount.rs",
+            "line": 44,
+            "code": "    if leftover > 0 {"
+          },
+          {
+            "path": "src/discount.rs",
+            "line": 46,
+            "code": "        allocations[last_index] += leftover;"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "discount-remainder-to-last-line",
+          "message": "All unassigned remainder cents are added to the last line, ignoring largest fractional remainders and the lower-index tie-break, so line discounts are not proportional.",
+          "suggestion": "Sort lines by descending remainder then ascending index and assign one leftover cent per line until all remainder cents are distributed."
+        }
+      },
+      "additional_defects": [
+        {
+          "summary": "line_vat sets taxable_cents to the undiscounted subtotal_cents, so the allocated line discount never reaches the VAT base. For a single 100.00 EUR line at 19% VAT with a 10.00 EUR discount, VAT is 19.00 EUR instead of 17.10 EUR on the 90.00 EUR taxable amount.",
+          "locations": [
+            {
+              "path": "src/tax.rs",
+              "line": 8,
+              "code": "    let taxable_cents = subtotal_cents;"
+            }
+          ],
+          "oracle": {
+            "severity": "error",
+            "rule": "vat-ignores-line-discount",
+            "message": "VAT is calculated on the pre-discount subtotal because discount_cents is not subtracted from the taxable base.",
+            "suggestion": "Compute taxable_cents as subtotal_cents.saturating_sub(discount_cents) before applying rate_bps."
+          }
+        }
+      ],
+      "fix_summary": "Distribute discount remainder cents by largest fractional remainder with index tie-breaks, and compute each line's VAT on subtotal minus its allocated discount.",
+      "negative_expectation": "no_llm_findings"
+    },
+    {
+      "id": "rs-moving-average-cogs-drift",
+      "title": "Moving-average cost of goods sold uses a rounded average unit cost and leaves cost in an empty pool",
+      "language": "rust",
+      "category": "accounting",
+      "tags": [
+        "inventory",
+        "accounting",
+        "rounding",
+        "cost-pool"
+      ],
+      "multi_file": true,
+      "files": [
+        "src/cost_pool.rs",
+        "src/inventory_valuation.rs"
+      ],
+      "defect_diff": "fixtures/rs-moving-average-cogs-drift/defect.diff",
+      "fix_diff": "fixtures/rs-moving-average-cogs-drift/fix.diff",
+      "defect": {
+        "summary": "issue_inventory rounds cost_pool_cents / on_hand to an average unit cost and multiplies it by the issued quantity, instead of rounding the proportional share of the whole pool. Receiving 3 units for 1.00 EUR and issuing all 3 recognises only 0.99 EUR of cost and leaves 0.01 EUR in the pool with zero units on hand; issuing 2 of 5 units from a 10.02 EUR pool also understates cost by 0.01 EUR.",
+        "locations": [
+          {
+            "path": "src/inventory_valuation.rs",
+            "line": 29,
+            "code": "        round_ratio_half_up(u128::from(pool.cost_pool_cents()), u128::from(on_hand));"
+          },
+          {
+            "path": "src/inventory_valuation.rs",
+            "line": 30,
+            "code": "    let cogs_cents = average_unit_cents * u64::from(quantity);"
+          }
+        ],
+        "oracle": {
+          "severity": "error",
+          "rule": "average-cost-drifts-from-pool",
+          "message": "Issue cost is computed by rounding an average unit cost and multiplying by quantity, causing rounding drift against the proportional share of the whole pool and leaving residual cost when all units are issued.",
+          "suggestion": "Compute COGS as round_half_up(cost_pool_cents * quantity / on_hand) directly from the pool."
+        }
+      },
+      "additional_defects": [],
+      "fix_summary": "Recognise issue cost as the rounded proportional share of the whole cost pool, so clearing all units empties the pool exactly.",
+      "negative_expectation": "no_llm_findings"
+    }
+  ]
+}

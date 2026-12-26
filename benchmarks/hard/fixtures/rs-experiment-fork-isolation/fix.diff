@@ -1,0 +1,45 @@
+diff --git a/src/experimentBranch.rs b/src/experimentBranch.rs
+new file mode 100644
+--- /dev/null
++++ b/src/experimentBranch.rs
+@@ -0,0 +1,40 @@
++use std::collections::BTreeMap;
++use std::sync::{Arc, Mutex, MutexGuard};
++
++/// Experiment variant assignments that may be shared between worker threads.
++/// Forking produces an independent what-if branch with the same starting state.
++#[derive(Debug)]
++pub struct ExperimentBranch {
++    assignments: Arc<Mutex<BTreeMap<u64, String>>>,
++}
++
++impl ExperimentBranch {
++    pub fn new() -> Self {
++        Self {
++            assignments: Arc::new(Mutex::new(BTreeMap::new())),
++        }
++    }
++
++    fn map(&self) -> MutexGuard<'_, BTreeMap<u64, String>> {
++        self.assignments
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner())
++    }
++
++    pub fn assign(&self, user_id: u64, variant: &str) {
++        self.map().insert(user_id, variant.to_string());
++    }
++
++    pub fn variant_for(&self, user_id: u64) -> Option<String> {
++        self.map().get(&user_id).cloned()
++    }
++
++    /// Returns a new branch seeded with the current assignments. Changes made
++    /// to either branch afterwards must not be visible in the other.
++    pub fn fork(&self) -> Self {
++        let copy = self.map().clone();
++        Self {
++            assignments: Arc::new(Mutex::new(copy)),
++        }
++    }
++}

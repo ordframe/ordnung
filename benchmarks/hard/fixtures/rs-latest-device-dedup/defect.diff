@@ -1,0 +1,18 @@
+diff --git a/src/deviceDigest.rs b/src/deviceDigest.rs
+new file mode 100644
+--- /dev/null
++++ b/src/deviceDigest.rs
+@@ -0,0 +1,13 @@
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct DeviceEvent {
++    pub device_id: String,
++    pub sequence: u64,
++    pub payload: String,
++}
++
++/// Returns the newest event for each device, ordered by ascending sequence.
++pub fn latest_per_device(mut events: Vec<DeviceEvent>) -> Vec<DeviceEvent> {
++    events.sort_by_key(|event| event.sequence);
++    events.dedup_by(|left, right| left.device_id == right.device_id);
++    events
++}

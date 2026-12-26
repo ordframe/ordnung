@@ -1,0 +1,44 @@
+diff --git a/src/TaxRateProvider.php b/src/TaxRateProvider.php
+new file mode 100644
+--- /dev/null
++++ b/src/TaxRateProvider.php
+@@ -0,0 +1,8 @@
++<?php
++declare(strict_types=1);
++
++interface TaxRateProvider
++{
++    /** Returns 0 to 10000 basis points (1900 = 19%). */
++    public function rateFor(string $tenantId, string $region, string $period): int;
++}
+diff --git a/src/TaxCalculator.php b/src/TaxCalculator.php
+new file mode 100644
+--- /dev/null
++++ b/src/TaxCalculator.php
+@@ -0,0 +1,26 @@
++<?php
++declare(strict_types=1);
++
++final class TaxCalculator
++{
++    private static array $rates = [];
++
++    public function __construct(
++        private TaxRateProvider $provider,
++        private string $tenantId,
++    ) {}
++
++    /**
++     * Returns tax in cents for a net amount using the tenant's negotiated rate
++     * for the billing period. Precondition: 0 <= netCents <= 100000 on 64-bit PHP.
++     */
++    public function taxCents(int $netCents, string $region, string $period): int
++    {
++        $key = $region . '|' . $period;
++        if (!array_key_exists($key, self::$rates)) {
++            self::$rates[$key] = $this->provider->rateFor($this->tenantId, $region, $period);
++        }
++
++        return intdiv($netCents * self::$rates[$key] + 5000, 10000);
++    }
++}

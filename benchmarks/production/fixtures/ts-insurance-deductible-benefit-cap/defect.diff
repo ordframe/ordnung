@@ -1,0 +1,146 @@
+diff --git a/src/policyTerms.ts b/src/policyTerms.ts
+new file mode 100644
+--- /dev/null
++++ b/src/policyTerms.ts
+@@ -0,0 +1,37 @@
++/**
++ * Annual benefit terms for one policy year. Amounts are whole cents.
++ * coverageBps is the insurer's share of eligible expense above the deductible
++ * (8000 means 80%; 10000 means 100%).
++ */
++export interface PolicyTerms {
++  readonly annualLimitCents: number;
++  readonly annualDeductibleCents: number;
++  readonly coverageBps: number;
++}
++
++export function roundRatioHalfUp(numerator: number, denominator: number): number {
++  if (
++    !Number.isSafeInteger(numerator) ||
++    !Number.isSafeInteger(denominator) ||
++    numerator < 0 ||
++    denominator <= 0
++  ) {
++    throw new RangeError("expected non-negative safe integer numerator and positive denominator");
++  }
++  if (!Number.isSafeInteger(2 * numerator + denominator)) {
++    throw new RangeError("ratio is too large to round safely");
++  }
++  return Math.floor((2 * numerator + denominator) / (2 * denominator));
++}
++
++export function validateTerms(terms: PolicyTerms): void {
++  if (!Number.isInteger(terms.annualLimitCents) || terms.annualLimitCents <= 0) {
++    throw new RangeError("annualLimitCents must be a positive integer");
++  }
++  if (!Number.isInteger(terms.annualDeductibleCents) || terms.annualDeductibleCents < 0) {
++    throw new RangeError("annualDeductibleCents must be a non-negative integer");
++  }
++  if (!Number.isInteger(terms.coverageBps) || terms.coverageBps < 0 || terms.coverageBps > 10000) {
++    throw new RangeError("coverageBps must be an integer between 0 and 10000");
++  }
++}
+diff --git a/src/claimAssessment.ts b/src/claimAssessment.ts
+new file mode 100644
+--- /dev/null
++++ b/src/claimAssessment.ts
+@@ -0,0 +1,34 @@
++import { roundRatioHalfUp, validateTerms, type PolicyTerms } from "./policyTerms.ts";
++
++export interface ClaimAssessment {
++  readonly deductibleAppliedCents: number;
++  readonly coveredCents: number;
++  readonly rawBenefitCents: number;
++}
++
++/**
++ * Assesses eligible expense for one claim before the annual limit is applied.
++ *
++ * The member first absorbs eligible expense up to remainingDeductibleCents.
++ * The insurer then pays coverageBps of the excess above that deductible,
++ * rounded half-up once to whole cents. If the claim is smaller than the
++ * remaining deductible, no benefit is payable.
++ */
++export function assessClaim(
++  eligibleCents: number,
++  remainingDeductibleCents: number,
++  terms: PolicyTerms,
++): ClaimAssessment {
++  if (!Number.isInteger(eligibleCents) || eligibleCents < 0) {
++    throw new RangeError("eligibleCents must be a non-negative integer");
++  }
++  if (!Number.isInteger(remainingDeductibleCents) || remainingDeductibleCents < 0) {
++    throw new RangeError("remainingDeductibleCents must be a non-negative integer");
++  }
++  validateTerms(terms);
++  const deductibleAppliedCents = Math.min(eligibleCents, remainingDeductibleCents);
++  const coveredCents = eligibleCents - deductibleAppliedCents;
++  const coinsuredCents = roundRatioHalfUp(eligibleCents * terms.coverageBps, 10000);
++  const rawBenefitCents = Math.max(0, coinsuredCents - deductibleAppliedCents);
++  return { deductibleAppliedCents, coveredCents, rawBenefitCents };
++}
+diff --git a/src/benefitLedger.ts b/src/benefitLedger.ts
+new file mode 100644
+--- /dev/null
++++ b/src/benefitLedger.ts
+@@ -0,0 +1,60 @@
++import { assessClaim } from "./claimAssessment.ts";
++import { validateTerms, type PolicyTerms } from "./policyTerms.ts";
++
++export interface ClaimDecision {
++  readonly eligibleCents: number;
++  readonly deductibleAppliedCents: number;
++  readonly coveredCents: number;
++  readonly rawBenefitCents: number;
++  readonly paidBenefitCents: number;
++  readonly memberShareCents: number;
++}
++
++/**
++ * Tracks one policy year.
++ *
++ * Each adjudicated claim consumes the remaining annual deductible and adds its
++ * paid benefit to the year-to-date total. Cumulative benefits paid across all
++ * claims in the year never exceed annualLimitCents: a claim whose raw benefit
++ * exceeds the remaining limit is paid only up to that remaining limit. The
++ * member share is eligible expense minus the benefit actually paid. Claims are
++ * processed in the order adjudicate() is called.
++ */
++export class BenefitLedger {
++  private readonly terms: PolicyTerms;
++  private paidCents = 0;
++  private deductibleMetCents = 0;
++
++  constructor(terms: PolicyTerms) {
++    validateTerms(terms);
++    this.terms = { ...terms };
++  }
++
++  get paidToDateCents(): number {
++    return this.paidCents;
++  }
++
++  get remainingLimitCents(): number {
++    return this.terms.annualLimitCents - this.paidCents;
++  }
++
++  get remainingDeductibleCents(): number {
++    return Math.max(0, this.terms.annualDeductibleCents - this.deductibleMetCents);
++  }
++
++  adjudicate(eligibleCents: number): ClaimDecision {
++    if (!Number.isInteger(eligibleCents) || eligibleCents < 0) {
++      throw new RangeError("eligibleCents must be a non-negative integer");
++    }
++    const assessment = assessClaim(eligibleCents, this.remainingDeductibleCents, this.terms);
++    const paidBenefitCents = Math.min(assessment.rawBenefitCents, this.remainingLimitCents);
++    this.deductibleMetCents += assessment.deductibleAppliedCents;
++    this.paidCents = paidBenefitCents;
++    return {
++      eligibleCents,
++      ...assessment,
++      paidBenefitCents,
++      memberShareCents: eligibleCents - paidBenefitCents,
++    };
++  }
++}

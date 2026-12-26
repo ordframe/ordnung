@@ -1,0 +1,13 @@
+diff --git a/src/inventory.rs b/src/inventory.rs
+new file mode 100644
+--- /dev/null
++++ b/src/inventory.rs
+@@ -0,0 +1,8 @@
++pub struct Reservation {
++    pub sku: String,
++    pub quantity: u32,
++}
++
++pub fn reservation_total_cents(quantity: u32, unit_price_cents: u32) -> u32 {
++    quantity * unit_price_cents
++}

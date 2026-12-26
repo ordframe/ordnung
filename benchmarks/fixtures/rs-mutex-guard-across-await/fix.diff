@@ -1,0 +1,34 @@
+diff --git a/src/account.rs b/src/account.rs
+new file mode 100644
+--- /dev/null
++++ b/src/account.rs
+@@ -0,0 +1,29 @@
++use std::sync::Mutex;
++
++pub struct Account {
++    balance_cents: Mutex<i64>,
++}
++
++pub trait Ledger {
++    fn append(&self, account_id: &str, delta_cents: i64) -> Result<(), String>;
++}
++
++impl Account {
++    pub fn new(opening_cents: i64) -> Self {
++        Self {
++            balance_cents: Mutex::new(opening_cents),
++        }
++    }
++
++    pub async fn deposit(
++        &self,
++        account_id: &str,
++        amount_cents: i64,
++        ledger: &impl Ledger,
++    ) -> Result<i64, String> {
++        ledger.append(account_id, amount_cents).await?;
++        let mut balance = self.balance_cents.lock().map_err(|_| "lock poisoned")?;
++        *balance += amount_cents;
++        Ok(*balance)
++    }
++}

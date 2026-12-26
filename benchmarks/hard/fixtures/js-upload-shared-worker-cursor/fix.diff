@@ -1,0 +1,47 @@
+diff --git a/src/chunkUploader.js b/src/chunkUploader.js
+new file mode 100644
+--- /dev/null
++++ b/src/chunkUploader.js
+@@ -0,0 +1,14 @@
++/**
++ * Transport contract for chunked uploads. Indexes are zero-based; put() must
++ * reject a duplicate index, and complete() succeeds only after every index in
++ * 0..partCount-1 has been stored exactly once.
++ */
++export class ChunkUploader {
++  async put(_index, _body) {
++    throw new Error("ChunkUploader.put must be implemented by the transport");
++  }
++
++  async complete(_partCount) {
++    throw new Error("ChunkUploader.complete must be implemented by the transport");
++  }
++}
+diff --git a/src/chunkedUpload.js b/src/chunkedUpload.js
+new file mode 100644
+--- /dev/null
++++ b/src/chunkedUpload.js
+@@ -0,0 +1,23 @@
++/**
++ * Uploads parts through a ChunkUploader with at most `concurrency` put calls
++ * in flight. Resolves with the uploader's completion result.
++ */
++export async function uploadChunks(uploader, parts, concurrency) {
++  let nextIndex = 0;
++
++  async function worker() {
++    while (nextIndex < parts.length) {
++      const index = nextIndex;
++      nextIndex += 1;
++      await uploader.put(index, parts[index]);
++    }
++  }
++
++  const workers = [];
++  for (let slot = 0; slot < concurrency; slot += 1) {
++    workers.push(worker());
++  }
++
++  await Promise.all(workers);
++  return uploader.complete(parts.length);
++}
