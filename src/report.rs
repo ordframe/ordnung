@@ -81,7 +81,12 @@ fn render_text(findings: &[Finding]) -> String {
             out.push_str("  Vorschlag:\n");
             push_indented(&mut out, "    ", suggestion.trim());
         }
-        out.push_str(&format!("  Quelle: {}\n", source_label(&finding.source)));
+        out.push_str(&format!("  Quelle: {}", source_label(&finding.source)));
+        if let Some(label) = verification_label(finding) {
+            out.push_str(" · ");
+            out.push_str(label);
+        }
+        out.push('\n');
     }
     out.pop();
     out
@@ -111,6 +116,40 @@ fn source_label(source: &Source) -> &'static str {
     }
 }
 
+/// Model review status, deliberately distinct from a test reproduction.
+fn verification_label(finding: &Finding) -> Option<&'static str> {
+    finding.verification.map(|verification| match verification {
+        AiVerification::Confirmed => "KI-Gegenprüfung bestätigt",
+        AiVerification::Unverified => "KI ohne Gegenprüfung",
+    })
+}
+
+/// Message body with optional suggestion and verification note appended.
+fn finding_message(
+    finding: &Finding,
+    suggestion_prefix: &str,
+    verification_separator: &str,
+) -> String {
+    let mut message = match finding
+        .suggestion
+        .as_deref()
+        .filter(|suggestion| !suggestion.trim().is_empty())
+    {
+        Some(suggestion) => format!(
+            "{}{} {}",
+            finding.message,
+            suggestion_prefix,
+            suggestion.trim()
+        ),
+        None => finding.message.clone(),
+    };
+    if let Some(label) = verification_label(finding) {
+        message.push_str(verification_separator);
+        message.push_str(label);
+    }
+    message
+}
+
 fn push_indented(out: &mut String, indent: &str, text: &str) {
     if text.is_empty() {
         out.push_str(indent);
@@ -135,14 +174,7 @@ fn render_github(findings: &[Finding]) -> String {
             Severity::Warning => "warning",
             Severity::Info => "notice",
         };
-        let message = match finding
-            .suggestion
-            .as_deref()
-            .filter(|suggestion| !suggestion.trim().is_empty())
-        {
-            Some(suggestion) => format!("{}\nVorschlag: {}", finding.message, suggestion.trim()),
-            None => finding.message.clone(),
-        };
+        let message = finding_message(finding, "\nVorschlag:", "\n");
         if finding.line == 0 {
             out.push_str(&format!(
                 "::{level} title={}::{}",
@@ -214,25 +246,26 @@ struct GitlabLines {
 }
 
 fn render_gitlab(findings: &[Finding]) -> Vec<GitlabFinding<'_>> {
-    findings
-        .iter()
-        .filter(|finding| {
-            finding.line != 0
-                && !(matches!(finding.source, Source::Repro) && finding.severity == Severity::Info)
-        })
-        .map(|finding| GitlabFinding {
-            description: match finding
-                .suggestion
-                .as_deref()
-                .filter(|suggestion| !suggestion.trim().is_empty())
-            {
-                Some(suggestion) => {
-                    format!("{} Vorschlag: {}", finding.message, suggestion.trim())
-                }
-                None => finding.message.clone(),
-            },
+    let mut out = Vec::new();
+    let mut occurrences: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    for finding in findings {
+        if finding.line == 0
+            || (matches!(finding.source, Source::Repro) && finding.severity == Severity::Info)
+        {
+            continue;
+        }
+        let base = gitlab_fingerprint(finding);
+        let occurrence = occurrences.entry(base.clone()).or_insert(0);
+        *occurrence += 1;
+        let fingerprint = if *occurrence == 1 {
+            base
+        } else {
+            gitlab_collision_fingerprint(finding, *occurrence)
+        };
+        out.push(GitlabFinding {
+            description: finding_message(finding, " Vorschlag:", " "),
             check_name: &finding.rule,
-            fingerprint: gitlab_fingerprint(finding),
+            fingerprint,
             severity: match finding.severity {
                 Severity::Info => "info",
                 Severity::Warning => "minor",
@@ -245,21 +278,71 @@ fn render_gitlab(findings: &[Finding]) -> Vec<GitlabFinding<'_>> {
                     end: finding.line,
                 },
             },
-        })
-        .collect()
+        });
+    }
+    out
 }
 
-/// Stable SHA-256 fingerprint over the rule, path and line.
+/// New, independently verified/reported AI findings carry their own identity
+/// derived from rule, path, line and the normalized message. Their
+/// suggestion and verification status are presentation details and do not
+/// affect the identity. Tradeoff: rewording the message deliberately yields a
+/// new GitLab issue (the old one can resolve and a new one opens), while
+/// independent findings at the same location no longer inherit each other's
+/// identity when findings are reordered or removed.
 ///
-/// The wording of the message or suggestion does not affect the fingerprint,
-/// so a rephrased LLM finding at the same location stays the same GitLab issue.
+/// Legacy findings (no verification, static, repro) keep the historical
+/// fingerprint over rule, path and line, where wording never affected the ID.
 fn gitlab_fingerprint(finding: &Finding) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(finding.rule.as_bytes());
-    hasher.update([0]);
-    hasher.update(finding.path.as_bytes());
-    hasher.update([0]);
-    hasher.update(finding.line.to_be_bytes());
+    hash_gitlab_identity(&mut hasher, finding);
+    hex_encode(&hasher.finalize())
+}
+
+fn uses_message_identity(finding: &Finding) -> bool {
+    finding.verification.is_some() && matches!(finding.source, Source::Llm)
+}
+
+fn normalized_message(message: &str) -> String {
+    message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn hash_gitlab_identity(hasher: &mut Sha256, finding: &Finding) {
+    if uses_message_identity(finding) {
+        hasher.update(b"ordnung-ai-message-v1\0");
+        hasher.update(finding.rule.as_bytes());
+        hasher.update([0]);
+        hasher.update(finding.path.as_bytes());
+        hasher.update([0]);
+        hasher.update(finding.line.to_be_bytes());
+        hasher.update([0]);
+        let body = finding
+            .test_notes_start
+            .and_then(|end| finding.message.get(..end))
+            .unwrap_or(&finding.message);
+        hasher.update(normalized_message(body).as_bytes());
+    } else {
+        hasher.update(finding.rule.as_bytes());
+        hasher.update([0]);
+        hasher.update(finding.path.as_bytes());
+        hasher.update([0]);
+        hasher.update(finding.line.to_be_bytes());
+    }
+}
+
+/// Extra fingerprint for a later finding that shares its identity with an
+/// earlier one. Domain-separated from [`gitlab_fingerprint`] and keyed by the
+/// finding's running occurrence number, so the first finding keeps its
+/// original ID and repeated reports stay stable.
+fn gitlab_collision_fingerprint(finding: &Finding, occurrence: u64) -> String {
+    let mut hasher = Sha256::new();
+    hash_gitlab_identity(&mut hasher, finding);
+    hasher.update(b"\0collision\0");
+    hasher.update(occurrence.to_be_bytes());
     hex_encode(&hasher.finalize())
 }
 
@@ -296,6 +379,8 @@ mod tests {
             message: message.to_string(),
             suggestion: suggestion.map(str::to_string),
             source,
+            verification: None,
+            test_notes_start: None,
         }
     }
 
@@ -602,6 +687,456 @@ mod tests {
         assert_ne!(base, fingerprint(std::slice::from_ref(&moved)));
         assert_ne!(base, fingerprint(std::slice::from_ref(&other_rule)));
         assert_ne!(base, fingerprint(std::slice::from_ref(&other_path)));
+    }
+
+    #[test]
+    fn text_shows_ai_verification_status_distinctly() {
+        let mut confirmed = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Unsicherer Cast.",
+            None,
+            Source::Llm,
+        );
+        confirmed.verification = Some(AiVerification::Confirmed);
+        let mut unverified = confirmed.clone();
+        unverified.verification = Some(AiVerification::Unverified);
+        let mut legacy = confirmed.clone();
+        legacy.verification = None;
+
+        let confirmed_text = render(&[confirmed], Format::Text).unwrap();
+        assert!(confirmed_text.contains("  Quelle: LLM · KI-Gegenprüfung bestätigt"));
+        assert!(!confirmed_text.contains("ohne Gegenprüfung"));
+        assert!(!confirmed_text.contains("Testnachweis"));
+
+        let unverified_text = render(&[unverified], Format::Text).unwrap();
+        assert!(unverified_text.contains("  Quelle: LLM · KI ohne Gegenprüfung"));
+        assert!(!unverified_text.contains("KI-Gegenprüfung bestätigt"));
+        assert!(!unverified_text.contains("Testnachweis"));
+
+        let legacy_text = render(&[legacy], Format::Text).unwrap();
+        assert!(legacy_text.ends_with("  Quelle: LLM"));
+        assert!(!legacy_text.contains("Gegenprüfung"));
+    }
+
+    #[test]
+    fn github_marks_ai_verification_without_changing_legacy_output() {
+        let mut confirmed = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Unsicherer Cast.",
+            Some("Typ angeben."),
+            Source::Llm,
+        );
+        confirmed.verification = Some(AiVerification::Confirmed);
+        let mut unverified = confirmed.clone();
+        unverified.verification = Some(AiVerification::Unverified);
+        let mut legacy = confirmed.clone();
+        legacy.verification = None;
+
+        let confirmed_line = render(&[confirmed], Format::Github).unwrap();
+        assert_eq!(
+            confirmed_line,
+            "::warning file=src/users.ts,line=14,title=any-cast::Unsicherer Cast.%0AVorschlag: Typ angeben.%0AKI-Gegenprüfung bestätigt"
+        );
+        assert_eq!(confirmed_line.lines().count(), 1);
+
+        let unverified_line = render(&[unverified], Format::Github).unwrap();
+        assert_eq!(
+            unverified_line,
+            "::warning file=src/users.ts,line=14,title=any-cast::Unsicherer Cast.%0AVorschlag: Typ angeben.%0AKI ohne Gegenprüfung"
+        );
+        assert!(!unverified_line.contains("Testnachweis"));
+
+        let legacy_line = render(&[legacy], Format::Github).unwrap();
+        assert_eq!(
+            legacy_line,
+            "::warning file=src/users.ts,line=14,title=any-cast::Unsicherer Cast.%0AVorschlag: Typ angeben."
+        );
+    }
+
+    #[test]
+    fn gitlab_marks_ai_verification_and_separates_new_identity() {
+        let mut confirmed = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Unsicherer Cast.",
+            None,
+            Source::Llm,
+        );
+        confirmed.verification = Some(AiVerification::Confirmed);
+        let mut unverified = confirmed.clone();
+        unverified.verification = Some(AiVerification::Unverified);
+        let mut legacy = confirmed.clone();
+        legacy.verification = None;
+
+        let confirmed_report = gitlab_report(&[confirmed]);
+        assert_eq!(
+            confirmed_report[0]["description"],
+            json!("Unsicherer Cast. KI-Gegenprüfung bestätigt")
+        );
+        let unverified_report = gitlab_report(&[unverified]);
+        assert_eq!(
+            unverified_report[0]["description"],
+            json!("Unsicherer Cast. KI ohne Gegenprüfung")
+        );
+        assert!(
+            !unverified_report[0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("Testnachweis")
+        );
+        let legacy_report = gitlab_report(&[legacy]);
+        assert_eq!(legacy_report[0]["description"], json!("Unsicherer Cast."));
+        // Gegenpruefungsstatus aendert die neue Identitaet nicht; alte Befunde
+        // ohne Status behalten ihre bisherige Identitaet.
+        assert_eq!(
+            confirmed_report[0]["fingerprint"],
+            unverified_report[0]["fingerprint"]
+        );
+        assert_ne!(
+            confirmed_report[0]["fingerprint"],
+            legacy_report[0]["fingerprint"]
+        );
+    }
+
+    #[test]
+    fn json_serializes_verification_lowercase_and_omits_none() {
+        let mut confirmed = finding(
+            Severity::Info,
+            "hint",
+            "src/lib.rs",
+            2,
+            "Hinweis",
+            None,
+            Source::Llm,
+        );
+        confirmed.verification = Some(AiVerification::Confirmed);
+        let mut unverified = confirmed.clone();
+        unverified.verification = Some(AiVerification::Unverified);
+        let legacy = finding(
+            Severity::Info,
+            "hint",
+            "src/lib.rs",
+            2,
+            "Hinweis",
+            None,
+            Source::Llm,
+        );
+
+        let parsed: Value =
+            serde_json::from_str(&render(&[confirmed, unverified, legacy], Format::Json).unwrap())
+                .unwrap();
+        assert_eq!(parsed[0]["verification"], json!("confirmed"));
+        assert_eq!(parsed[1]["verification"], json!("unverified"));
+        assert!(parsed[2].get("verification").is_none());
+
+        let old: Finding = serde_json::from_value(json!({
+            "path": "src/users.ts",
+            "line": 14,
+            "severity": "warning",
+            "rule": "any-cast",
+            "message": "Unsicherer Cast.",
+            "suggestion": null,
+            "source": "llm"
+        }))
+        .unwrap();
+        assert!(old.verification.is_none());
+    }
+
+    #[test]
+    fn gitlab_collision_fingerprints_are_disambiguated_and_stable() {
+        let first = finding(
+            Severity::Error,
+            "sql-injection",
+            "app/Order.php",
+            41,
+            "Unsicheres SQL in Abfrage A.",
+            None,
+            Source::Llm,
+        );
+        let second = finding(
+            Severity::Error,
+            "sql-injection",
+            "app/Order.php",
+            41,
+            "Unsicheres SQL in Abfrage B.",
+            Some("Parametrisieren."),
+            Source::Llm,
+        );
+        let third = finding(
+            Severity::Warning,
+            "sql-injection",
+            "app/Order.php",
+            41,
+            "Unsicheres SQL in Abfrage C.",
+            None,
+            Source::Static,
+        );
+        let unique = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Unsicherer Cast.",
+            None,
+            Source::Llm,
+        );
+
+        let fingerprint = |items: &[Finding], index: usize| {
+            gitlab_report(items)[index]["fingerprint"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let is_hex_sha256 = |value: &str| {
+            value.len() == 64
+                && value
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        };
+
+        let baseline_first = fingerprint(std::slice::from_ref(&first), 0);
+        let baseline_unique = fingerprint(std::slice::from_ref(&unique), 0);
+        let items = vec![first.clone(), second.clone(), third.clone(), unique.clone()];
+        let report = gitlab_report(&items);
+        assert_eq!(report.len(), 4);
+        let hashes: Vec<&str> = report
+            .iter()
+            .map(|item| item["fingerprint"].as_str().unwrap())
+            .collect();
+        assert!(hashes.iter().all(|hash| is_hex_sha256(hash)));
+        assert_eq!(hashes[0], baseline_first);
+        assert_eq!(hashes[3], baseline_unique);
+        assert_ne!(hashes[1], hashes[0]);
+        assert_ne!(hashes[2], hashes[0]);
+        assert_ne!(hashes[2], hashes[1]);
+        assert_eq!(hashes.len(), 4);
+        let distinct: std::collections::HashSet<&str> = hashes.iter().copied().collect();
+        assert_eq!(distinct.len(), 4);
+
+        // Wiederholte Berichte und umformulierte Folgefunde behalten ihre IDs.
+        let repeated = gitlab_report(&items);
+        assert_eq!(repeated, report);
+        let mut reworded = items.clone();
+        reworded[1].message = "Andere Formulierung derselben Ursache.".into();
+        assert_eq!(fingerprint(&reworded, 1), hashes[1]);
+    }
+
+    #[test]
+    fn gitlab_new_ai_fingerprints_use_message_and_survive_reorder_and_removal() {
+        let ai = |message: &str, suggestion: Option<&str>, verification: AiVerification| {
+            let mut item = finding(
+                Severity::Error,
+                "sql-injection",
+                "app/Order.php",
+                41,
+                message,
+                suggestion,
+                Source::Llm,
+            );
+            item.verification = Some(verification);
+            item
+        };
+        let first = ai(
+            "Unsicheres SQL in Abfrage A.",
+            None,
+            AiVerification::Confirmed,
+        );
+        let second = ai(
+            "Unsicheres SQL in Abfrage B.",
+            Some("Parametrisieren."),
+            AiVerification::Unverified,
+        );
+        let third = ai(
+            "Unsicheres SQL in Abfrage C.",
+            None,
+            AiVerification::Confirmed,
+        );
+
+        let fingerprint_of = |items: &[Finding], message: &str| -> String {
+            let report = gitlab_report(items);
+            let description_prefix = message.to_string();
+            report
+                .into_iter()
+                .find(|item| {
+                    item["description"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with(&description_prefix)
+                })
+                .unwrap()["fingerprint"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // Jeder Befund hat auch allein dieselbe Identität wie in der Gruppe.
+        let first_hash = fingerprint_of(std::slice::from_ref(&first), first.message.as_str());
+        let second_hash = fingerprint_of(std::slice::from_ref(&second), second.message.as_str());
+        let third_hash = fingerprint_of(std::slice::from_ref(&third), third.message.as_str());
+        assert_ne!(first_hash, second_hash);
+        assert_ne!(first_hash, third_hash);
+        assert_ne!(second_hash, third_hash);
+
+        let together = vec![first.clone(), second.clone(), third.clone()];
+        assert_eq!(
+            fingerprint_of(&together, first.message.as_str()),
+            first_hash
+        );
+        assert_eq!(
+            fingerprint_of(&together, second.message.as_str()),
+            second_hash
+        );
+        assert_eq!(
+            fingerprint_of(&together, third.message.as_str()),
+            third_hash
+        );
+
+        // Umordnung ändert keine Identität.
+        let mut annotated = first.clone();
+        annotated.test_notes_start = Some(annotated.message.len());
+        annotated
+            .message
+            .push_str(" Hinweis: Regression im zugeordneten Test.");
+        assert_eq!(gitlab_fingerprint(&first), gitlab_fingerprint(&annotated));
+        let reordered = vec![third.clone(), first.clone(), second.clone()];
+        assert_eq!(
+            fingerprint_of(&reordered, first.message.as_str()),
+            first_hash
+        );
+        assert_eq!(
+            fingerprint_of(&reordered, second.message.as_str()),
+            second_hash
+        );
+        assert_eq!(
+            fingerprint_of(&reordered, third.message.as_str()),
+            third_hash
+        );
+
+        // Verschwindet der erste, erbt der zweite nicht dessen Identität.
+        let without_first = vec![second.clone(), third.clone()];
+        assert_eq!(
+            fingerprint_of(&without_first, second.message.as_str()),
+            second_hash
+        );
+        assert_eq!(
+            fingerprint_of(&without_first, third.message.as_str()),
+            third_hash
+        );
+        assert_eq!(
+            fingerprint_of(std::slice::from_ref(&second), second.message.as_str()),
+            second_hash
+        );
+
+        // Vorschlag und Gegenprüfungsstatus sind keine Identität.
+        let other_suggestion = ai(
+            second.message.as_str(),
+            Some("Ganz anderer Vorschlag."),
+            AiVerification::Unverified,
+        );
+        assert_eq!(
+            fingerprint_of(
+                std::slice::from_ref(&other_suggestion),
+                second.message.as_str()
+            ),
+            second_hash
+        );
+        let other_status = ai(first.message.as_str(), None, AiVerification::Unverified);
+        assert_eq!(
+            fingerprint_of(std::slice::from_ref(&other_status), first.message.as_str()),
+            first_hash
+        );
+
+        // Normalisierte Schreibweise (Leerraum/Groß-Klein) bleibt dieselbe Identität.
+        let reformatted = ai(
+            "  unsicheres\tSQL in   Abfrage A. \n",
+            None,
+            AiVerification::Confirmed,
+        );
+        assert_eq!(
+            fingerprint_of(
+                std::slice::from_ref(&reformatted),
+                reformatted.message.as_str()
+            ),
+            first_hash
+        );
+
+        // Bewusster Tradeoff: Umformulierung ergibt eine neue Identität.
+        let reworded = ai(
+            "SQL-Abfrage A ist angreifbar.",
+            None,
+            AiVerification::Confirmed,
+        );
+        assert_ne!(
+            fingerprint_of(std::slice::from_ref(&reworded), reworded.message.as_str()),
+            first_hash
+        );
+    }
+
+    #[test]
+    fn gitlab_legacy_fingerprints_ignore_message_and_status() {
+        let legacy_hash = |item: &Finding| {
+            let mut hasher = Sha256::new();
+            hasher.update(item.rule.as_bytes());
+            hasher.update([0]);
+            hasher.update(item.path.as_bytes());
+            hasher.update([0]);
+            hasher.update(item.line.to_be_bytes());
+            hex_encode(&hasher.finalize())
+        };
+        let fingerprint = |item: &Finding| {
+            gitlab_report(std::slice::from_ref(item))[0]["fingerprint"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        let mut llm_none = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Unsicherer Cast.",
+            None,
+            Source::Llm,
+        );
+        assert!(llm_none.verification.is_none());
+
+        let mut static_some = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Statische Meldung.",
+            None,
+            Source::Static,
+        );
+        static_some.verification = Some(AiVerification::Confirmed);
+
+        let mut repro_some = finding(
+            Severity::Warning,
+            "any-cast",
+            "src/users.ts",
+            14,
+            "Reproduktionsmeldung.",
+            None,
+            Source::Repro,
+        );
+        repro_some.verification = Some(AiVerification::Unverified);
+
+        assert_eq!(fingerprint(&llm_none), legacy_hash(&llm_none));
+        assert_eq!(fingerprint(&static_some), legacy_hash(&static_some));
+        assert_eq!(fingerprint(&repro_some), legacy_hash(&repro_some));
+
+        llm_none.message = "Umformulierte alte Meldung.".into();
+        assert_eq!(fingerprint(&llm_none), legacy_hash(&llm_none));
     }
 
     #[test]

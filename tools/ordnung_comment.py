@@ -53,11 +53,17 @@ HTTP_TIMEOUT_SECONDS = 20
 
 SEVERITIES = ("info", "warning", "error")
 SOURCES = ("static", "llm", "repro")
+VERIFICATIONS = ("confirmed", "unverified")
 SEVERITY_LABELS = {"info": "Hinweis", "warning": "Warnung", "error": "Fehler"}
 SOURCE_LABELS = {"static": "statisch", "llm": "KI", "repro": "Reproduktion"}
+VERIFICATION_LABELS = {
+    "confirmed": "KI-Gegenprüfung bestätigt",
+    "unverified": "KI ohne Gegenprüfung",
+}
 REPORT_FIELDS = frozenset(
     {"path", "line", "severity", "rule", "message", "suggestion", "source"}
 )
+OPTIONAL_REPORT_FIELDS = frozenset({"verification"})
 
 _HEX_SHA = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 _REPO_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
@@ -86,6 +92,7 @@ class Finding:
     message: str
     suggestion: Optional[str]
     source: str
+    verification: Optional[str] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -271,10 +278,16 @@ def _parse_report_bytes(raw: bytes) -> List[Finding]:
     for index, item in enumerate(data, 1):
         if not isinstance(item, dict):
             raise UserError("Befund %d ist kein JSON-Objekt" % index)
-        if set(item.keys()) != REPORT_FIELDS:
+        keys = set(item.keys())
+        allowed_fields = REPORT_FIELDS | OPTIONAL_REPORT_FIELDS
+        if not REPORT_FIELDS.issubset(keys) or not keys.issubset(allowed_fields):
             raise UserError(
-                "Befund %d hat nicht genau die erwarteten Felder %s"
-                % (index, ", ".join(sorted(REPORT_FIELDS)))
+                "Befund %d hat nicht genau die erwarteten Felder %s (optional: %s)"
+                % (
+                    index,
+                    ", ".join(sorted(REPORT_FIELDS)),
+                    ", ".join(sorted(OPTIONAL_REPORT_FIELDS)),
+                )
             )
         path = _validate_finding_path(item["path"])
         line = item["line"]
@@ -288,6 +301,16 @@ def _parse_report_bytes(raw: bytes) -> List[Finding]:
         source = item["source"]
         if not isinstance(source, str) or source not in SOURCES:
             raise UserError("Befund %d: unbekannte Quelle" % index)
+        verification: Optional[str] = None
+        if "verification" in item:
+            raw_verification = item["verification"]
+            if not isinstance(raw_verification, str) or raw_verification not in VERIFICATIONS:
+                raise UserError("Befund %d: ungueltiger Gegenpruefungsstatus" % index)
+            if source != "llm":
+                raise UserError(
+                    "Befund %d: Gegenpruefung ist nur bei Quelle 'llm' erlaubt" % index
+                )
+            verification = raw_verification
         rule = _require_text(item["rule"], "rule", 256, allow_empty=False)
         message = _require_text(item["message"], "message", 8_000)
         suggestion = item["suggestion"]
@@ -304,6 +327,7 @@ def _parse_report_bytes(raw: bytes) -> List[Finding]:
                 message=message,
                 suggestion=parsed_suggestion,
                 source=source,
+                verification=verification,
             )
         )
     return findings
@@ -443,6 +467,8 @@ def _render_finding(target: Target, index: int, finding: Finding) -> str:
         meta.append("[Zeile öffnen](%s)" % url)
     meta.append("Regel: %s" % inline_code(finding.rule))
     meta.append("Quelle: %s" % SOURCE_LABELS[finding.source])
+    if finding.source == "llm" and finding.verification in VERIFICATION_LABELS:
+        meta.append(VERIFICATION_LABELS[finding.verification])
     lines.append(" · ".join(meta))
     lines.append("")
     lines.append("**Meldung**")

@@ -9,6 +9,8 @@
 
 The built-in checks run offline. No account, API key, Docker daemon or configuration file is required. Ordnung reports findings without editing your source files. Human-readable messages and the HTML report are currently in German; rule IDs and JSON fields are in English.
 
+**Developing on this branch:** [two-pass AI review](#ai-review-and-verification), [automatic test selection](#verify-a-fix-with-a-regression-test) and the [model benchmark](benchmarks/) require a build of this checkout. Install it with `cargo install --locked --path .` from the repository root. The `v0.1.1` downloads below predate these features.
+
 ## Install
 
 Download a binary from [GitHub Releases](https://github.com/ordframe/ordnung/releases), verify the archive against `SHA256SUMS`, extract it and put `ordnung` on your `PATH`. Use a recent Git with `--no-lazy-fetch` support for repository checks.
@@ -149,9 +151,15 @@ For either provider, `--base` reads rules from the base commit, not the proposed
 
 **Want a single updated PR or MR comment?** The optional [comment publisher](tools/README.md) links findings to source lines and marks the review resolved after a clean rerun. It defaults to an offline preview. Publish only from a protected job that recomputes its own report for a verified head SHA. Never give a pull request a write token.
 
-## Optional AI review
+## AI review and verification
 
-`ordnung check --staged --llm` adds one review request to an OpenAI-compatible Chat Completions endpoint. The [example configuration](examples/ordnung.toml) uses `ORDNUNG_API_KEY`. For a locally hosted model, replace its `[llm]` section, for example:
+Run `ordnung check --staged --llm` to look for behavior changes that don't match a lint rule. For example, a calculation can type-check and still charge the wrong amount. Write the expected behavior in a trusted `ORDNUNG.md` and specify edge cases, units and rounding rules.
+
+1. **Find candidates.** An OpenAI-compatible Chat Completions model reviews the added lines together, looking for logic errors, changed contracts and regressions.
+2. **Challenge the findings.** If the first pass finds candidates, a fresh request checks them against the evidence. Only confirmed AI findings enter the report. This second opinion is not an executable proof. The same model can repeat its own mistakes.
+3. **Run an independent check.** With `--base` and `--test-plan`, selected trusted tests exercise the base and head in separate containers. The model cannot supply shell commands. On a new commit, rerun with the new head; the previous result is not reused.
+
+The [example configuration](examples/ordnung.toml) uses `ORDNUNG_API_KEY`. For a locally hosted model, replace its `[llm]` section, for example:
 
 ```toml
 [llm]
@@ -162,13 +170,69 @@ max_input_bytes = 24000
 max_output_tokens = 1200
 timeout_seconds = 60
 require_complete = true
+verify = true
+context_bytes = 4096
 ```
 
 Provision the model separately. Use `reasoning = true` for endpoints that require `max_completion_tokens` instead of `max_tokens` and no fixed temperature. The input budget is shared across files; it is not a spending limit. `require_complete = true` returns exit code 2 if the input would be shortened, the model does not finish normally or invalid findings are discarded. Local findings remain available.
 
-**Privacy:** AI review sends file paths, added lines and project guidance to the configured endpoint. Unchanged context and deleted lines stay local. Redaction is best effort. Inspect the diff and use trusted configuration, especially when working with secrets or untrusted branches. Do not expose credentials to a fork or a PR-controlled endpoint.
+**Privacy and cost:** AI review sends paths, added lines and guidance to the configured endpoint. With verification enabled (default), candidate findings can also be sent in a second request; set `verify = false` for one pass. Each request has its own budget. `context_bytes` defaults to `0`. A positive value also permits sending bounded excerpts of unchanged code, including relevant definitions, callers and tests from the Git target under review. This is a heuristic search, not a complete call graph. A supplied `--diff` never reads additional project source. Redaction is best effort; inspect the policy, exclusions, code and endpoint before sending.
+
+**CI:** In a protected job, set the composite action's `llm-config` and `test-plan` inputs, or GitLab's `ORDNUNG_LLM_CONFIG` and `ORDNUNG_TEST_PLAN`, to trusted absolute paths outside the checkout. The config replaces the entire policy, not only the model settings. Pin the action to a commit that includes these inputs. Never give secrets to a PR-controlled workflow or endpoint. Keep credentialed review and untrusted code execution on separate runners. Empty inputs retain offline behavior.
+
+```sh
+ordnung check --base origin/main --head HEAD --llm --config /trusted/ordnung.toml
+ordnung check --base origin/main --head HEAD --test-plan /trusted/checkout-tests
+```
+
+See the [AI benchmark](benchmarks/) to measure your chosen model on synthetic bug/fix pairs. A green mock-server test checks the integration, not the model's accuracy.
+
+### Reviewing larger pull requests
+
+Follow-up reports are limited to text or HTML. JSON, GitHub and GitLab require a complete scope so publishing an empty partial review cannot accidentally resolve old findings.
+
+On Chat Completions providers that accept `reasoning_effort`, set the two
+stages independently. For example, with [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode):
+
+```toml
+[llm]
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+verify = true
+review_effort = "high"
+verify_effort = "max"
+timeout_seconds = 180
+max_output_tokens = 8192
+require_complete = true
+```
+
+Each effort accepts `low`, `high` or `max`. Omitting either leaves that
+stage at the provider default. These settings omit `temperature`; they do
+not switch the output limit to `max_completion_tokens`. Reserve room for
+reasoning tokens and monitor latency and cost. The API example is separate
+from the [OpenCode Go benchmark](benchmarks/), which uses model variants.
+
+- **Second model:** Set `verify_model` in `[llm]` to use a different model served by the **same endpoint**, with the same credentials and request settings. For example, on a compatible DeepSeek endpoint use `model = "deepseek-flash"` and `verify_model = "deepseek-v4-pro"`. Omit the latter to reuse the first model. A verifier may reject speculation or mark duplicate explanations of a single failure. JSON labels AI findings with `verification: "confirmed"` or `"unverified"` (one pass). Neither value means a test reproduced the bug.
+- **Fast follow-up:** `ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"` limits AI review to PR files touched since a previously reviewed ancestor. It still examines all current PR additions in those files. Static checks and trusted tests retain the full scope. No previous results are loaded. Context may still include unchanged callers. After a rebase use a full review. **Never use a follow-up to replace a full PR comment, close findings, or approve a merge.**
+- **Independent work:** `--llm-jobs 2` splits files in diff order into two concurrent groups (1–4, default 1). Each group has separate input and output limits; context and instructions may be repeated. Four groups can make eight requests. This can miss cross-group interactions, so keep one group for interdependent changes. Failure in any group returns exit 2 without dropping completed groups.
+- **Project feedback:** Record a confirmed exception as a narrow contract with an example in a reviewed `ORDNUNG.md`, and keep a regression test for the counterexample. An AI response never edits the trusted policy.
+
+For path-specific feedback add a `[[review_note]]` to the trusted TOML. It is included in both model passes for groups containing a matching file, subject to the normal redaction and input budget. Include the scope in the text, since a group may contain other files. This is guidance, not a suppression rule or model training.
+
+```toml
+[[review_note]]
+files = "src/checkout/**"
+contract = "Checkout shipping uses the subtotal after discounts. A 51 EUR cart with a 2 EUR coupon is below the 50 EUR threshold."
+```
 
 ## Verify a fix with a regression test
+
+Use `--test-plan /trusted/checkout-tests` with `--base` to select tests from a reviewed directory instead of naming each file. Selection considers Git changes including deletions, both sides of renames and non-code paths, independently of lint exclusions. See the [API and browser examples](examples/e2e/README.md).
+
+Inside a trusted test definition, `rules = ["ai.missing-await"]` gives that result priority next to matching findings on the covered paths. Model output never selects a test or changes the command. Even a matching rule and a failing test do not establish that the finding caused the regression.
+
+Add `--require-tests` to return exit code 2 if the plan selects no tests (`require-tests: 'true'` in the action or `ORDNUNG_REQUIRE_TESTS=true` in GitLab). This requires at least one match, not coverage of every changed path. A matching test on the same path does not prove that a particular AI finding caused the failure. A pass on both revisions does not establish that a bug was fixed.
 
 `--repro` runs the same trusted test against the merge base and the reviewed commit using Docker. Use a disposable runner without credentials. Preload a reviewed, digest-pinned image, adapt [the example test](examples/repro.toml) and keep it **outside** the checkout.
 

@@ -322,6 +322,23 @@ class RenderTests(unittest.TestCase):
         self.assertIn("```text\nTyp explizit angeben.\n```", body)
         self.assertEqual(body.count("[Zeile öffnen]"), 1)
 
+    def test_comment_marks_ai_verification_distinctly(self):
+        target = make_target("github")
+        confirmed = finding_obj(source="llm", verification="confirmed")
+        unverified = finding_obj(source="llm", verification="unverified")
+        legacy = finding_obj(source="llm")
+        static_legacy = finding_obj(source="static")
+
+        body = oc.render_comment(target, [confirmed, unverified, legacy, static_legacy])
+        self.assertIn("Quelle: KI · KI-Gegenprüfung bestätigt", body)
+        self.assertIn("Quelle: KI · KI ohne Gegenprüfung", body)
+        self.assertEqual(body.count("KI-Gegenprüfung bestätigt"), 1)
+        self.assertEqual(body.count("KI ohne Gegenprüfung"), 1)
+        self.assertEqual(body.count("Quelle: KI\n"), 1)
+        self.assertIn("Quelle: statisch\n", body)
+        self.assertNotIn("Testnachweis", body)
+        self.assertNotIn("Quelle: KI ·\n", body)
+
     def test_singular_and_empty_suggestion(self):
         target = make_target("github")
         body = oc.render_comment(target, [finding_obj(suggestion=None)])
@@ -426,7 +443,47 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(len(parsed), 2)
         self.assertIsNone(parsed[0].suggestion)
         self.assertEqual(parsed[1].path, "app/Order.php")
+        self.assertIsNone(parsed[0].verification)
+        self.assertIsNone(parsed[1].verification)
         self.assertEqual(oc._parse_report_bytes(b"[]"), [])
+
+    def test_parse_optional_llm_verification(self):
+        raw = [
+            finding(source="llm", verification="confirmed"),
+            finding(source="llm", verification="unverified"),
+            finding(source="static"),
+            finding(source="repro"),
+        ]
+        parsed = oc._parse_report_bytes(report_bytes(raw))
+        self.assertEqual([item.verification for item in parsed], ["confirmed", "unverified", None, None])
+
+        # Altes JSON ohne Feld bleibt fuer jede Quelle gueltig.
+        for source in ("static", "llm", "repro"):
+            with self.subTest(source=source):
+                old = oc._parse_report_bytes(report_bytes([finding(source=source)]))
+                self.assertEqual(len(old), 1)
+                self.assertIsNone(old[0].verification)
+
+    def test_report_rejects_invalid_verification(self):
+        cases = [
+            finding(source="llm", verification=None),
+            finding(source="llm", verification="Confirmed"),
+            finding(source="llm", verification="refuted"),
+            finding(source="llm", verification=""),
+            finding(source="llm", verification=True),
+            finding(source="llm", verification=1),
+            finding(source="llm", verification=[]),
+            finding(source="llm", verification={}),
+            finding(source="static", verification="confirmed"),
+            finding(source="static", verification="unverified"),
+            finding(source="repro", verification="confirmed"),
+            finding(source="llm", verification="confirmed", extra=1),
+            {k: v for k, v in finding(source="llm", verification="confirmed").items() if k != "suggestion"},
+        ]
+        for payload in cases:
+            with self.subTest(payload=payload):
+                with self.assertRaises(oc.UserError):
+                    oc._parse_report_bytes(report_bytes([payload]))
 
     def test_report_rejects_malformed_entries(self):
         cases = [

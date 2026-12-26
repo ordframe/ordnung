@@ -1,0 +1,55 @@
+# Real API regression test, executed only inside a fresh Docker container.
+#
+# The Node HTTP server binds to loopback inside the container and is called
+# through 127.0.0.1 from the same container. Docker runs the test with
+# --network=none, so loopback is the only reachable network; nothing on the
+# host or the internet can be contacted. Keep a copy of this file in a trusted
+# directory outside the checkout and replace the image placeholder with a
+# preloaded digest-pinned Node image (for example via ORDNUNG_NODE_IMAGE).
+id = "api-add-zero"
+path = "src/calc.js"
+paths = ["src/calc.js"]
+# Optional explicit AI-rule assignment for hint wording only:
+# rules = ["ai.some-rule"]
+image = "node@sha256:REPLACE_WITH_LOCAL_IMAGE_DIGEST"
+timeout_seconds = 30
+script = '''
+observed=$(node <<'JS'
+const http = require('node:http');
+const { add } = require(process.cwd() + '/src/calc.js');
+
+const server = http.createServer((request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname !== '/add') {
+    response.writeHead(404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not found' }));
+    return;
+  }
+  const a = Number(url.searchParams.get('a'));
+  const b = Number(url.searchParams.get('b'));
+  response.writeHead(200, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ result: add(a, b) }));
+});
+
+server.listen(0, '127.0.0.1', async () => {
+  const { port } = server.address();
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/add?a=0&b=0`);
+    if (!response.ok) throw new Error(`unexpected status ${response.status}`);
+    const body = await response.json();
+    process.stdout.write(JSON.stringify(body.result));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  } finally {
+    server.close();
+  }
+});
+JS
+) || exit 1
+case "$observed" in
+  null) echo 'ORDNUNG:FAIL'; exit 42 ;;
+  0)    echo 'ORDNUNG:PASS' ;;
+  *)    echo "unexpected API result: $observed" >&2; exit 1 ;;
+esac
+'''

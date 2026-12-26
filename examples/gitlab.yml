@@ -53,7 +53,29 @@ ordnung:
       # The checkout is untrusted: a tracked symlink at the report path must
       # never redirect the write into another file.
       rm -f -- gl-code-quality-report.json
-      ordnung check --base "$base" --head "$head" --policy-ref "$policy" --format gitlab --output gl-code-quality-report.json
+      # Only set these variables in a protected job on a trusted runner.
+      # Never expose credentials to a pipeline controlled by the MR.
+      # Start with required arguments; Bash 3 treats empty arrays as unset under -u.
+      extra=(--base "$base" --head "$head" --policy-ref "$policy")
+      if [[ -n "${ORDNUNG_TEST_PLAN:-}" ]]; then
+        extra+=(--test-plan "$ORDNUNG_TEST_PLAN")
+      fi
+      case "${ORDNUNG_REQUIRE_TESTS:-false}" in
+        true) extra+=(--require-tests) ;;
+        false) ;;
+        *) echo "ordnung: ORDNUNG_REQUIRE_TESTS must be true or false" >&2; exit 2 ;;
+      esac
+      if [[ -n "${ORDNUNG_LLM_CONFIG:-}" ]]; then
+        root="$(git rev-parse --show-toplevel)" || exit 2
+        [[ "$ORDNUNG_LLM_CONFIG" == /* ]] || exit 2
+        config="$(realpath "$ORDNUNG_LLM_CONFIG")" || exit 2
+        if [[ ! -f "$config" || "$config" == "$root"/* ]]; then
+          echo "ordnung: ORDNUNG_LLM_CONFIG must be an absolute file outside the checkout" >&2
+          exit 2
+        fi
+        extra+=(--llm --config "$config")
+      fi
+      ordnung check --format gitlab --output gl-code-quality-report.json "${extra[@]}"
   artifacts:
     when: always
     reports:

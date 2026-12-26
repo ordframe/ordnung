@@ -1,5 +1,5 @@
 name: ordnung
-description: Review added lines in TypeScript, JavaScript, Rust and PHP without sending code to an external service.
+description: Review TypeScript, JavaScript, Rust and PHP offline or opt into AI verification and isolated regression tests.
 branding:
   icon: check-circle
   color: blue
@@ -19,6 +19,15 @@ inputs:
   repro:
     description: Absolute path to a trusted regression test definition outside the checkout
     default: ''
+  test-plan:
+    description: Absolute path to a trusted directory of regression tests outside the checkout
+    default: ''
+  require-tests:
+    description: Fail with exit 2 when no tests in the specified plan match
+    default: 'false'
+  llm-config:
+    description: Opt into AI review with a trusted external configuration file. Leave empty for offline review.
+    default: ''
 runs:
   using: composite
   steps:
@@ -34,6 +43,9 @@ runs:
         POLICY_REF: ${{ inputs.policy-ref }}
         LEVEL: ${{ inputs.fail-on }}
         REPRO: ${{ inputs.repro }}
+        TEST_PLAN: ${{ inputs.test-plan }}
+        REQUIRE_TESTS: ${{ inputs.require-tests }}
+        LLM_CONFIG: ${{ inputs.llm-config }}
       run: |
         set -eo pipefail
         if [[ -z "${BASE_SHA:-}" ]]; then
@@ -44,4 +56,20 @@ runs:
         if [[ -n "${HEAD_SHA:-}" ]]; then extra+=(--head "$HEAD_SHA"); fi
         if [[ -n "${POLICY_REF:-}" ]]; then extra+=(--policy-ref "$POLICY_REF"); fi
         if [[ -n "${REPRO:-}" ]]; then extra+=(--repro "$REPRO"); fi
+        if [[ -n "${TEST_PLAN:-}" ]]; then extra+=(--test-plan "$TEST_PLAN"); fi
+        case "${REQUIRE_TESTS:-false}" in
+          true) extra+=(--require-tests) ;;
+          false) ;;
+          *) echo "ordnung: require-tests must be true or false" >&2; exit 2 ;;
+        esac
+        if [[ -n "${LLM_CONFIG:-}" ]]; then
+          root="$(git rev-parse --show-toplevel)" || exit 2
+          [[ "$LLM_CONFIG" == /* ]] || exit 2
+          config="$(realpath "$LLM_CONFIG")" || exit 2
+          if [[ ! -f "$config" || "$config" == "$root"/* ]]; then
+            echo "ordnung: llm-config must be an absolute file outside the checkout" >&2
+            exit 2
+          fi
+          extra+=(--llm --config "$config")
+        fi
         "$RUNNER_TEMP/ordnung-build/release/ordnung" check --base "$BASE_SHA" --format github --fail-on "$LEVEL" "${extra[@]}"

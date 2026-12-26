@@ -6,6 +6,11 @@
 //! review. The repository archive is untrusted: it is streamed over stdin,
 //! extracted inside `/work`, and never interpreted on the host. Container
 //! output is captured up to a fixed bound and is never echoed in errors.
+//!
+//! `--network=none` leaves only loopback inside the container's own network
+//! namespace. Tests may therefore start a local API or browser target on
+//! 127.0.0.1 and talk to it from the same container, but cannot reach the
+//! host, the internet or the Docker network.
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::io::{Read, Write};
@@ -186,6 +191,9 @@ fn build_args(image: &str, name: &str, script: &str) -> Vec<String> {
         "--pids-limit=128".into(),
         "--tmpfs=/work:rw,nosuid,nodev,exec,size=64m,mode=1777".into(),
         "--tmpfs=/tmp:rw,nosuid,nodev,exec,size=32m,mode=1777".into(),
+        // Browsers expect a writable shared-memory mount even when they also
+        // run with --disable-dev-shm-usage; keep it small and non-executable.
+        "--tmpfs=/dev/shm:rw,nosuid,nodev,noexec,size=64m,mode=1777".into(),
         "--workdir=/work".into(),
         "--entrypoint".into(),
         "sh".into(),
@@ -265,6 +273,13 @@ fn interpret(stdout: &[u8], exit_code: Option<i32>) -> Result<bool> {
     match (exit_code, marker) {
         (Some(0), Some(line)) if line == PASS_LINE => Ok(true),
         (Some(42), Some(line)) if line == FAIL_LINE => Ok(false),
+        // Docker reserves 125 for failures of `docker run` itself, such as a
+        // missing daemon connection, a missing local image with --pull=never
+        // or an invalid mount/flag. Give the operator that hint without
+        // echoing any untrusted output.
+        (Some(125), _) => Err(anyhow!(
+            "container runtime could not start the container (exit code 125); is the image preloaded by digest and the Docker daemon reachable?"
+        )),
         (Some(code), _) => Err(anyhow!(
             "container reported no accepted verdict (exit code {code})"
         )),
@@ -475,6 +490,10 @@ mod tests {
         assert!(args.iter().any(|a| a.starts_with("--tmpfs=/tmp:rw,")
             && a.contains("size=")
             && a.contains("mode=1777")));
+        assert!(args.iter().any(|a| a.starts_with("--tmpfs=/dev/shm:rw,")
+            && a.contains("size=")
+            && a.contains("noexec")
+            && a.contains("mode=1777")));
 
         // No host mounts, environment injection, device access or extra caps.
         for arg in &args {
@@ -550,6 +569,15 @@ mod tests {
                 code
             );
         }
+    }
+
+    #[test]
+    fn runtime_start_failure_hint_does_not_echo_output() {
+        let err = interpret(b"pull access denied for secret-image\n", Some(125)).unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("exit code 125"));
+        assert!(text.contains("preloaded by digest"));
+        assert!(!text.contains("secret-image"));
     }
 
     #[test]
@@ -677,8 +705,8 @@ for a in "$@"; do
   if [ "$prev" = "--name" ]; then name="$a"; fi
   prev="$a"
 done
-mkdir "$LOG.started.$name"
-sleep 10"#,
+: > "$LOG.started.$name"
+exec sleep 10"#,
         );
         let started = Instant::now();
         let err = run_with_program(fake.program(), IMAGE, "trusted", b"tar", 5).unwrap_err();

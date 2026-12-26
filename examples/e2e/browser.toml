@@ -1,0 +1,115 @@
+# Real browser regression test, executed only inside a fresh Docker container.
+#
+# A Node server binds to loopback inside the container and serves a page that
+# calls its own /add endpoint. Headless Chromium (from the image; for example
+# the digest-pinned Playwright image) loads that page through 127.0.0.1 in the
+# same container and dumps the rendered DOM. Docker runs the test with
+# --network=none, so loopback is the only reachable network; nothing on the
+# host or the internet can be contacted. Keep a copy of this file in a trusted
+# directory outside the checkout and replace the image placeholder with a
+# preloaded digest-pinned browser image (for example via ORDNUNG_BROWSER_IMAGE).
+id = "browser-add-zero"
+path = "src/calc.js"
+paths = ["src/calc.js"]
+image = "mcr.microsoft.com/playwright@sha256:REPLACE_WITH_LOCAL_IMAGE_DIGEST"
+timeout_seconds = 120
+script = '''
+port=18080
+cat > /tmp/e2e-server.js <<'JS'
+const http = require('node:http');
+const { add } = require(process.cwd() + '/src/calc.js');
+
+const page = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ordnung e2e</title></head>
+<body>
+<div id="result" data-result="pending">pending</div>
+<script>
+fetch('/add?a=0&b=0')
+  .then((response) => response.json())
+  .then((body) => {
+    const result = document.getElementById('result');
+    result.textContent = JSON.stringify(body.result);
+    result.dataset.result = body.result === 0 ? 'ok' : body.result === null ? 'null' : 'unexpected';
+  })
+  .catch(() => {
+    document.getElementById('result').dataset.result = 'error';
+  });
+</script>
+</body>
+</html>`;
+
+const server = http.createServer((request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if (url.pathname === '/add') {
+    const a = Number(url.searchParams.get('a'));
+    const b = Number(url.searchParams.get('b'));
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ result: add(a, b) }));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  response.end(page);
+});
+
+server.listen(18080, '127.0.0.1', () => {
+  require('node:fs').writeFileSync('/tmp/e2e-ready', 'ready\n');
+});
+JS
+node /tmp/e2e-server.js >/tmp/e2e-server.log 2>&1 &
+server_pid=$!
+trap 'kill "$server_pid" 2>/dev/null || true' EXIT HUP INT TERM
+waited=0
+while [ ! -f /tmp/e2e-ready ]; do
+  waited=$((waited + 1))
+  if [ "$waited" -gt 100 ] || ! kill -0 "$server_pid" 2>/dev/null; then
+    echo 'local test server did not become ready' >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+
+chrome=
+for pattern in \
+  '/ms-playwright/chromium_headless_shell-*/chrome-linux*/headless_shell' \
+  '/ms-playwright/chromium-*/chrome-linux*/chrome' \
+  '/opt/google/chrome/chrome' \
+  '/usr/bin/chromium' \
+  '/usr/bin/chromium-browser' \
+  '/usr/bin/google-chrome'
+do
+  for candidate in $pattern; do
+    if [ -x "$candidate" ]; then
+      chrome=$candidate
+      break
+    fi
+  done
+  if [ -n "$chrome" ]; then
+    break
+  fi
+done
+if [ -z "$chrome" ]; then
+  echo 'no chromium binary found in the container image' >&2
+  exit 1
+fi
+
+dom=$("$chrome" \
+  --headless \
+  --no-sandbox \
+  --disable-gpu \
+  --disable-dev-shm-usage \
+  --disable-extensions \
+  --disable-background-networking \
+  --no-first-run \
+  --user-data-dir=/tmp/chrome-profile \
+  --virtual-time-budget=8000 \
+  --dump-dom "http://127.0.0.1:$port/" 2>/tmp/chrome.log) || {
+  echo 'chromium failed to render the page' >&2
+  exit 1
+}
+case "$dom" in
+  *'data-result="ok"'*)   echo 'ORDNUNG:PASS' ;;
+  *'data-result="null"'*) echo 'ORDNUNG:FAIL'; exit 42 ;;
+  *) echo "unexpected rendered DOM" >&2; exit 1 ;;
+esac
+'''

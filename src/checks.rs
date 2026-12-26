@@ -314,6 +314,8 @@ fn make_finding(file: &FileDiff, line: u32, spec: &RuleSpec, severity: Severity)
         message: spec.message.to_string(),
         suggestion: Some(spec.suggestion.to_string()),
         source: Source::Static,
+        verification: None,
+        test_notes_start: None,
     }
 }
 

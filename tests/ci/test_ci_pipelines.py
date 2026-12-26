@@ -18,6 +18,8 @@ ORDNUNG_BIN mit `cargo build --locked` gebaut.
 """
 
 import json
+import http.server
+import threading
 import os
 import re
 import shutil
@@ -409,6 +411,9 @@ class CiTestCase(unittest.TestCase):
             "policy-ref": inputs.get("policy_ref", ""),
             "fail-on": inputs.get("fail_on", "error"),
             "repro": inputs.get("repro", ""),
+            "test-plan": inputs.get("test_plan", ""),
+            "require-tests": inputs.get("require_tests", "false"),
+            "llm-config": inputs.get("llm_config", ""),
         }
         runner_temp = workspace.tmp / "runner-temp"
         release = runner_temp / "ordnung-build" / "release"
@@ -474,8 +479,10 @@ class StaticSafetyTests(CiTestCase):
         doc = load_yaml(ACTION_FILE)
         inputs = doc["inputs"]
         self.assertTrue(inputs["base"]["required"])
-        for name in ("head", "policy-ref", "fail-on", "repro"):
+        for name in ("head", "policy-ref", "fail-on", "repro", "llm-config", "test-plan"):
             self.assertIn(name, inputs)
+        for name in ("llm-config", "test-plan"):
+            self.assertEqual(inputs[name]["default"], "")
         build = action_step(doc, "Build ordnung")
         self.assertEqual(build["working-directory"], "${{ github.action_path }}")
         self.assertIn("cargo build --locked --release", build["run"])
@@ -489,13 +496,17 @@ class StaticSafetyTests(CiTestCase):
             ("POLICY_REF", "${{ inputs.policy-ref }}"),
             ("LEVEL", "${{ inputs.fail-on }}"),
             ("REPRO", "${{ inputs.repro }}"),
+            ("LLM_CONFIG", "${{ inputs.llm-config }}"),
+            ("TEST_PLAN", "${{ inputs.test-plan }}"),
+            ("REQUIRE_TESTS", "${{ inputs.require-tests }}"),
         ):
             self.assertEqual(review["env"][key], expr)
         for needle in ('--head "$HEAD_SHA"', '--policy-ref "$POLICY_REF"', '--repro "$REPRO"'):
             self.assertIn(needle, review["run"])
         self.assertIn('--base "$BASE_SHA"', review["run"])
         self.assertIn("--format github", review["run"])
-        self.assertNotIn("--llm", review["run"])
+        self.assertIn('--llm --config "$config"', review["run"])
+        self.assertIn('--test-plan "$TEST_PLAN"', review["run"])
 
     def test_gitlab_jobs_are_hardened_and_report_safely(self):
         doc = load_yaml(GITLAB_EXAMPLE)
@@ -539,6 +550,344 @@ class StaticSafetyTests(CiTestCase):
         self.assertIn("printf '[]\\n' > gl-code-quality-report.json", baseline_script)
         for forbidden in ("--diff", "hash-object", "empty_tree", "ordnung check"):
             self.assertNotIn(forbidden, baseline_script)
+
+
+class AiPipelineTests(CiTestCase):
+    """Run the actual CI scripts with a bounded, loopback-only model double."""
+
+    def setUp(self):
+        tmp = self.workdir()
+        self.workspace_dir = self.workspace(tmp)
+        self.repo = Repo(tmp)
+        self.repo.write("src/cart.ts", """import { lineTotal } from './price';
+export const subtotal = () => lineTotal(30, 2);
+""")
+        self.repo.write("src/price.ts", "export function lineTotal(price: number, quantity: number) { return price * quantity; }\n")
+        self.repo.write("excluded/other.ts", "export const NOT_FOR_REVIEW = lineTotal(7, 8);\n")
+        self.repo.write(".ordnung.toml", "[llm]\nbase_url = 'http://127.0.0.1:1/v1'\n")
+        self.base = self.repo.commit("initial")
+        self.repo.write("src/price.ts", "export function lineTotal(price: number, quantity: number) { return price + quantity; }\n")
+        self.broken = self.repo.commit("incorrect pricing")
+        self.repo.write("src/price.ts", "export function lineTotal(price: number, quantity: number) { return quantity * price; }\n")
+        self.fixed = self.repo.commit("correct pricing")
+        # HEAD deliberately differs from the revision under review.
+        self.repo.write("src/cart.ts", "export const DIRTY_WORKTREE = lineTotal(5, 6);\n")
+        self.config = Path(tmp) / "trusted.toml"
+        self.requests = []
+        self.models = []
+        self.efforts = []
+        test = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                text = data["messages"][-1]["content"]
+                test.models.append(data["model"])
+                test.efforts.append(data.get("reasoning_effort"))
+                test.requests.append(text)
+                response = test.reply(text)
+                output = json.dumps({"choices": [{"message": {"content": json.dumps(response)},
+                                                  "finish_reason": "stop"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(output)))
+                self.end_headers()
+                self.wfile.write(output)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.config.write_text(
+            'exclude = ["excluded/**"]\n[llm]\n'
+            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
+            'api_key_env = ""\ncontext_bytes = 4096\nrequire_complete = true\n',
+            encoding="utf-8",
+        )
+
+    def reply(self, text):
+        if "wrong-total" in text:
+            return {"verdicts": [{"id": 1, "verdict": "confirmed",
+                                  "reason": "lineTotal(30, 2) liefert 32 statt 60."}]}
+        if "price + quantity" not in text:
+            return {"findings": []}
+        return {"findings": [{
+            "path": "src/price.ts", "line": 1, "severity": "error",
+            "rule": "wrong-total", "message": "30 + 2 = 32 statt 60.",
+            "suggestion": "Multiplizieren.",
+        }]}
+
+    def check_provider(self, provider, head, config):
+        if provider == "github":
+            result = self.run_action(self.workspace_dir, self.repo.path,
+                                     base=self.base, head=head, llm_config=str(config))
+            return result, result.stdout
+        result = self.run_gitlab("ordnung", self.repo.path, self.workspace_dir, {
+            "CI_MERGE_REQUEST_DIFF_BASE_SHA": self.base,
+            "CI_COMMIT_SHA": head,
+            "ORDNUNG_LLM_CONFIG": str(config),
+        })
+        report = self.repo.path / "gl-code-quality-report.json"
+        return result, report.read_text() if report.exists() else ""
+
+    def test_verified_finding_and_new_commit_in_both_pipelines(self):
+        for provider in ("github", "gitlab"):
+            with self.subTest(provider=provider):
+                self.requests.clear()
+                result, report = self.check_provider(provider, self.broken, self.config)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("ai.wrong-total", report)
+                self.assertEqual(len(self.requests), 2)
+                self.assertIn("src/cart.ts", self.requests[0])
+                for payload in self.requests:
+                    self.assertNotIn("DIRTY_WORKTREE", payload)
+                    self.assertNotIn("NOT_FOR_REVIEW", payload)
+                result, report = self.check_provider(provider, self.fixed, self.config)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("wrong-total", report)
+                self.assertEqual(len(self.requests), 3)
+
+    def test_ci_rejects_checkout_configuration_including_symlinks(self):
+        link = self.config.with_suffix(".link")
+        link.symlink_to(self.repo.path / ".ordnung.toml")
+        for provider in ("github", "gitlab"):
+            for path in (link, self.repo.path / ".ordnung.toml"):
+                result, _ = self.check_provider(provider, self.broken, path)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("outside the checkout", result.stderr)
+        self.assertEqual(self.requests, [])
+
+    def ai_check(self, head, *flags, output="json"):
+        return subprocess.run(
+            [str(BIN), "check", "--base", self.base, "--head", head,
+             "--llm", "--config", str(self.config), "--format", output, *flags],
+            cwd=self.repo.path, env=self.workspace_dir.base_env(),
+            capture_output=True, text=True, timeout=30)
+
+    def test_followup_limits_ai_only_and_rejects_non_ancestor(self):
+        self.repo.git("restore", "src/cart.ts")
+        self.repo.write("src/earlier.ts", "export function previous() { debugger; }\n")
+        previous = self.repo.commit("earlier static violation")
+        self.repo.write("src/note.ts", "export const note = 1;\n")
+        latest = self.repo.commit("note")
+        run = self.ai_check(latest, "--llm-since", previous, "--fail-on", "info", output="text")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("Teilbericht", run.stdout)
+        self.assertIn("src/earlier.ts", run.stdout)
+        self.assertIn("1 von 3 PR-Dateien", run.stderr)
+        self.assertEqual([f["path"] for f in json.loads(self.requests[0])["files"]], ["src/note.ts"])
+        self.requests.clear()
+        run = self.ai_check(latest, "--llm-since", latest, "--fail-on", "info", output="html")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("0 von 3 PR-Dateien", run.stderr)
+        self.assertEqual(self.ai_check(self.broken, "--llm-since", latest, output="text").returncode, 2)
+        for fmt in ("json", "github", "gitlab"):
+            self.assertEqual(self.ai_check(latest, "--llm-since", self.fixed, output=fmt).returncode, 2)
+        self.assertEqual(self.requests, [])
+
+    def test_parallel_failure_preserves_successful_verified_group(self):
+        self.repo.git("restore", "src/cart.ts")
+        self.repo.checkout(self.broken)
+        self.repo.write("src/other.ts", "export const other = 1;\n")
+        head = self.repo.commit("two files")
+        self.config.write_text(self.config.read_text() + 'model = "first"\nverify_model = "second"\n'
+                               'review_effort = "high"\nverify_effort = "max"\n'
+                               '[[review_note]]\nfiles = "src/price.ts"\ncontract = "Whole cents only."\n'
+                               '[[review_note]]\nfiles = "excluded/**"\ncontract = "Unused policy."\n')
+        barrier = threading.Barrier(2)
+        reply = self.reply
+
+        def respond(text):
+            payload = json.loads(text)
+            if not payload.get("candidates"):
+                barrier.wait(timeout=8)
+                if payload["files"][0]["path"] == "src/other.ts":
+                    return {"malformed": True}
+            return reply(text)
+
+        self.reply = respond
+        run = self.ai_check(head, "--llm-jobs", "2")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(self.models, ["first", "first", "second"], run.stderr)
+        self.assertEqual(self.efforts, ["high", "high", "max"])
+        for request in self.requests:
+            data = json.loads(request)
+            self.assertEqual("Whole cents only." in data["standards"]["instructions"],
+                             data["files"][0]["path"] == "src/price.ts")
+            self.assertNotIn("Unused policy.", request)
+        self.assertIn("KI-Review fehlgeschlagen", run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual(result[0]["verification"], "confirmed")
+        self.assertEqual(result[0]["rule"], "ai.wrong-total")
+        self.assertEqual(self.ai_check(head, "--llm-jobs", "5").returncode, 2)
+        self.assertEqual(len(self.models), 3)
+
+    def test_strict_parallel_budget_is_checked_before_network(self):
+        self.repo.git("restore", "src/cart.ts")
+        # Isolate the per-group byte budget, not the context search or AST.
+        self.config.write_text(self.config.read_text().replace("context_bytes = 4096", "context_bytes = 0")
+                               + "max_input_bytes = 9000\n")
+        self.repo.write("src/too-large.ts", "// " + "large group " * 800 + "\n")
+        head = self.repo.commit("oversize group")
+        run = self.ai_check(head, "--llm-jobs", "2")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("keine Daten gesendet", run.stderr)
+        self.assertEqual(self.requests, [])
+
+    def test_merge_duplicates_keeps_severity_and_distinct_same_line_bugs(self):
+        template = self.reply("price + quantity")["findings"][0]
+
+        def respond(text):
+            payload = json.loads(text)
+            if not payload.get("candidates"):
+                return {"findings": [
+                    dict(template, severity="warning"),
+                    dict(template, message="Stückzahl wird addiert statt multipliziert."),
+                    dict(template, message="Negative Stückzahlen werden akzeptiert.", severity="warning"),
+                ]}
+            return {"verdicts": [
+                {"id": 1, "verdict": "confirmed"},
+                {"id": 2, "verdict": "confirmed", "duplicate_of": 1},
+                {"id": 3, "verdict": "confirmed"},
+            ]}
+
+        self.reply = respond
+        run = self.ai_check(self.broken, "--fail-on", "error")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        rows = json.loads(run.stdout)
+        self.assertEqual([row["severity"] for row in rows], ["error", "warning"])
+        self.assertIn("Negative Stückzahlen", rows[1]["message"])
+        self.assertEqual(len(self.requests), 2)
+
+    def test_ai_and_trusted_test_use_the_same_commits_and_preserve_exit_two(self):
+        tmp = self.workspace_dir.tmp
+        plan = tmp / "trusted-tests"
+        plan.mkdir()
+        (plan / "plan.toml").write_text('version = 1\ntests = ["price.toml"]\n')
+        (plan / "price.toml").write_text(
+            'id = "subtotal"\npaths = ["src/price.ts"]\npath = "src/price.ts"\n'
+            f'image = "node@sha256:{"a" * 64}"\n'
+            'timeout_seconds = 10\nscript = "exit 99"\n')
+        # Inspect the tar stream rather than running any code supplied by the
+        # commits. Record container invocations so repeats are observable.
+        docker = self.workspace_dir.bin / "docker"
+        docker.write_text("""#!/usr/bin/env python3
+import io, os, sys, tarfile
+if sys.argv[1] != 'run':
+    sys.exit(0)
+with tarfile.open(fileobj=io.BytesIO(sys.stdin.buffer.read())) as tar:
+    source = next(tar.extractfile(f).read() for f in tar if f.name.endswith('src/price.ts'))
+bad = b'price + quantity' in source
+with open(os.path.join(os.environ['HOME'], 'runs'), 'a') as log:
+    log.write('F' if bad else 'P')
+print('ORDNUNG:FAIL' if bad else 'ORDNUNG:PASS')
+sys.exit(42 if bad else 0)
+""")
+        docker.chmod(0o700)
+
+        def check(base, head, expected):
+            run = subprocess.run(
+                [str(BIN), "check", "--base", base, "--head", head, "--llm",
+                 "--config", str(self.config), "--test-plan", str(plan), "--format", "json"],
+                cwd=self.repo.path, env=self.workspace_dir.base_env(),
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, expected, run.stderr)
+            return {row["rule"]: row["message"] for row in json.loads(run.stdout)}
+
+        result = check(self.base, self.broken, 1)
+        self.assertIn("repro.subtotal", result["ai.wrong-total"])
+        self.assertIn("Regression", result["repro.subtotal"])
+        result = check(self.broken, self.fixed, 0)
+        self.assertNotIn("ai.wrong-total", result)
+        self.assertIn("Behoben", result["repro.subtotal"])
+        self.assertEqual((self.workspace_dir.home / "runs").read_text(), "PFPFFPFP")
+        self.reply = lambda _: {"invalid": "response"}
+        self.assertIn("repro.subtotal", check(self.base, self.broken, 2))
+
+    def test_strict_test_plan_requires_a_matching_test(self):
+        plan = self.workspace_dir.tmp / "unrelated-tests"
+        plan.mkdir()
+        (plan / "plan.toml").write_text('version = 1\ntests = ["other.toml"]\n')
+        (plan / "other.toml").write_text(
+            'id = "other"\npaths = ["src/unrelated.ts"]\n'
+            f'image = "node@sha256:{"a" * 64}"\n'
+            'timeout_seconds = 10\nscript = "exit 99"\n')
+        for flags, status in (([], 0), (["--require-tests"], 2)):
+            run = subprocess.run(
+                [str(BIN), "check", "--base", self.base, "--head", self.fixed,
+                 "--test-plan", str(plan), "--format", "json", *flags],
+                cwd=self.repo.path, env=self.workspace_dir.base_env(),
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, status, run.stderr)
+            self.assertIn("Kein passender Test", run.stderr)
+            self.assertEqual(json.loads(run.stdout), [])
+
+    def test_strict_ci_plans_cover_configuration_and_deletions(self):
+        plan = self.workspace_dir.tmp / "config-tests"
+        plan.mkdir()
+        (plan / "plan.toml").write_text('version = 1\ntests = ["config.toml"]\n')
+        (plan / "config.toml").write_text(
+            'id = "config"\npaths = ["shipping.json"]\n'
+            f'image = "node@sha256:{"b" * 64}"\n'
+            'timeout_seconds = 10\nscript = "exit 99"\n')
+        docker = self.workspace_dir.bin / "docker"
+        docker.write_text("#!/bin/sh\ncat >/dev/null\nprintf 'ORDNUNG:PASS\\n'\n")
+        docker.chmod(0o700)
+        # Revert the dirty source file so only a JSON config changes.
+        self.repo.git("restore", "src/cart.ts")
+        self.repo.write("shipping.json", '{"rate": 12}\n')
+        added = self.repo.commit("new config")
+        self.repo.git("rm", "shipping.json")
+        removed = self.repo.commit("drop config")
+        for base, head, expected in ((self.fixed, added, 0), (added, removed, 0),
+                                     (self.base, self.fixed, 2)):
+            github = self.run_action(self.workspace_dir, self.repo.path, base=base, head=head,
+                                     test_plan=str(plan), require_tests="true")
+            gitlab = self.run_gitlab("ordnung", self.repo.path, self.workspace_dir, {
+                "CI_MERGE_REQUEST_DIFF_BASE_SHA": base, "CI_COMMIT_SHA": head,
+                "ORDNUNG_TEST_PLAN": str(plan), "ORDNUNG_REQUIRE_TESTS": "true",
+            })
+            for result in (github, gitlab):
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertIn("Kein passender Test" if expected else "repro.config",
+                              result.stdout + result.stderr)
+
+    def test_browser_renders_ai_review_fix_and_provider_failure(self):
+        chrome = (os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
+                  or shutil.which("chromium") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        if not Path(chrome).is_file():
+            self.skipTest("Set CHROME_BIN to run the HTML report test")
+        tmp = self.workspace_dir.tmp
+
+        def render(head, expected):
+            page = tmp / "review.html"
+            run = subprocess.run(
+                [str(BIN), "check", "--base", self.base, "--head", head, "--llm",
+                 "--config", str(self.config), "--format", "html", "-o", str(page)],
+                cwd=self.repo.path, env=self.workspace_dir.base_env(),
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, expected, run.stderr)
+            browser = subprocess.run(
+                [chrome, "--headless", "--no-first-run", "--disable-background-networking",
+                 "--disable-extensions", "--disable-sync", f"--user-data-dir={tmp / 'chrome'}",
+                 "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=30)
+            self.assertEqual(browser.returncode, 0, browser.stderr[-1000:])
+            return browser.stdout
+
+        html = render(self.broken, 1)
+        self.assertIn('<code class="rule">ai.wrong-total</code>', html)
+        self.assertIn('KI · Zeile 1', html)
+        self.assertIn('>KI-Gegenprüfung bestätigt</span>', html)
+        self.config.write_text(self.config.read_text() + 'verify = false\n')
+        self.assertIn('>KI ohne Gegenprüfung</span>', render(self.broken, 1))
+        self.assertIn('<h2 id="empty-title">Keine Befunde</h2>', render(self.fixed, 0))
+        self.reply = lambda _: {"invalid": "response"}
+        html = render(self.fixed, 2)
+        self.assertIn('<h2 id="empty-title">Prüfung unvollständig</h2>', html)
 
 
 class GithubPipelineTests(CiTestCase):

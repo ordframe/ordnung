@@ -1,0 +1,5 @@
+# Example test plan manifest. Copy this directory outside the checkout, keep
+# it under trusted control and replace the image placeholders in the specs.
+# Each listed spec must be a relative .toml file inside this directory.
+version = 1
+tests = ["api.toml", "browser.toml"]

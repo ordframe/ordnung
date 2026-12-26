@@ -2,6 +2,8 @@
 
 [English](README.md) · [Downloads](https://github.com/ordframe/ordnung/releases) · [MIT-Lizenz](LICENSE)
 
+**Entwicklungsstand:** Zweistufiges KI-Review, Projektkontext, automatische Testauswahl und [Modellbenchmark](benchmarks/) sind noch nicht in v0.1.1 enthalten. Für diese Funktionen den aktuellen Checkout mit `cargo install --locked --path .` installieren.
+
 **ordnung** prüft neue Zeilen in Git-Diffs für TypeScript, JavaScript, Rust und PHP. Die lokalen Regeln laufen ohne Netzwerk. Mit `--llm` kommt ein zweiter Durchgang mit einem OpenAI-kompatiblen Chat-Modell hinzu. Der Agent schreibt keine Änderungen in deinen Code.
 
 ## Ausprobieren
@@ -72,11 +74,36 @@ max_output_tokens = 1200
 timeout_seconds = 60
 ```
 
-Das Modell muss bereits auf dem Server verfügbar sein. Eine gebündelte Anfrage pro Review begrenzt den Aufwand. Das Bytebudget gilt für System- und Nutzernachricht und ist kein Preislimit. Die KI erhält neue Zeilen aus mehreren Dateien. Ordnung verteilt das Budget reihum, damit eine große erste Datei kleinere Änderungen nicht verdrängt. Bei großen Diffs die Warnungen beachten oder den Diff aufteilen. Für Modelle, die `max_completion_tokens` statt `max_tokens` erwarten und keine feste Temperatur erlauben, im Abschnitt `[llm]` zusätzlich `reasoning = true` setzen.
+Das Modell muss bereits auf dem Server verfügbar sein. Mit `--llm` sucht das Modell zuerst nach konkreten Fehlern in der Geschäftslogik, in Schnittstellen und im Zusammenspiel geänderter Dateien. Bei Verdachtsfällen prüft eine zweite, separate Anfrage die Befunde kritisch. Nur bestätigte Befunde kommen in den Bericht. Auch eine zweite Modellantwort ist kein Testnachweis. Mit `verify = false` unter `[llm]` bleibt es bei einem Durchgang. Das Bytebudget gilt pro Anfrage und ist kein Preislimit. Für Modelle, die `max_completion_tokens` statt `max_tokens` erwarten und keine feste Temperatur erlauben, zusätzlich `reasoning = true` setzen.
 
 **Verpflichtendes KI-Review:** Mit `require_complete = true` unter `[llm]` und `--llm` bricht Ordnung bei zu geringem Eingabebudget vor dem Versand ab. Auch eine Antwort ohne `finish_reason: "stop"` oder mit verworfenen Befunden ergibt Exit-Code 2. Die lokalen Befunde bleiben erhalten. Das prüft die Vollständigkeit der Übertragung, nicht die Qualität der Modellantwort. Ohne diese Option bleibt eine Budgetkürzung eine Warnung.
 
-**Datenschutz:** Mit `--llm` werden Dateipfade, hinzugefügte Zeilen und Projektvorgaben an den konfigurierten Anbieter übermittelt. Unveränderte Kontextzeilen und Löschungen bleiben lokal. Ausschlüsse und Filter garantieren keine Geheimnisfreiheit. Prüfe Diff, Konfiguration, Endpunkt und Standards vor dem Versand. In CI niemals Schlüssel an fremde Branches weiterreichen. Verwende für einen KI-Job eine vertrauenswürdige Konfiguration außerhalb des Checkouts via `--config /pfad/.ordnung.toml`, einschließlich einer vertrauenswürdigen Standards-Datei daneben, und sichere den Job selbst gegen Änderungen durch den PR ab.
+**Datenschutz:** Mit `--llm` werden Dateipfade, hinzugefügte Zeilen, Projektvorgaben und zur Gegenprüfung die Kandidaten an den konfigurierten Anbieter übermittelt. `context_bytes = 4096` unter `[llm]` erlaubt zusätzlich Auszüge aus unverändertem Code wie Definitionen, Aufrufern und Tests. Standard ist `0`. Bei `--diff` wird kein weiterer Projektcode geladen. Ausschlüsse und Filter garantieren keine Geheimnisfreiheit. Prüfe Diff, Konfiguration, Endpunkt und Standards vor dem Versand. In CI Schlüssel nie an fremde Branches weiterreichen. Verwende eine vertrauenswürdige Konfiguration außerhalb des Checkouts via `--config /pfad/.ordnung.toml`, einschließlich einer vertrauenswürdigen Standards-Datei daneben, und sichere den Job gegen Änderungen durch den PR ab.
+
+### Große Pull Requests und Folgeprüfungen
+
+Folgeprüfungen liefern nur Text oder HTML. Für JSON, GitHub und GitLab ist der vollständige Prüfumfang erforderlich, damit ein leerer Teilbericht keine alten Meldungen schließt.
+
+Für kompatible Chat-Completions-Anbieter wie DeepSeek kannst du unter `[llm]`
+`review_effort = "high"` und `verify_effort = "max"` getrennt setzen.
+Erlaubt sind `low`, `high` und `max`. Ohne Angabe gilt pro Stufe der
+Anbieterstandard. Ordnung sendet bei expliziter Stufe `reasoning_effort`
+statt einer festen Temperatur. `reasoning = true` ist ein separater
+API-Kompatibilitätsschalter, keine höhere Denkstufe. Bei höherem Aufwand
+genug Zeit und Ausgabetokens einplanen und Kosten beobachten.
+
+- `verify_model` unter `[llm]` wählt für die Gegenprüfung ein zweites Modell am selben Endpunkt mit denselben Zugangsdaten und Anfrageeinstellungen. Ohne diesen Eintrag wird dasselbe Modell erneut gefragt. Doppelte Erklärungen desselben Fehlers können zusammengefasst werden. Das JSON-Feld `verification` unterscheidet `confirmed` von `unverified` (ein Durchgang). Beides ist kein Testnachweis.
+- `ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"` beschränkt die KI auf seit dem letzten geprüften Vorfahren angefasste PR-Dateien. Sie erhält alle aktuellen PR-Ergänzungen dieser Dateien und gegebenenfalls Kontext. Statische Checks und Testauswahl bleiben vollständig. Alte Befunde werden nicht übernommen. **Keine Folgeprüfung zum Schließen von Befunden oder als Merge-Freigabe verwenden.** Nach einem Rebase vollständig prüfen.
+- `--llm-jobs 2` verteilt Dateien in Diff-Reihenfolge auf zwei parallele Gruppen (1–4, Standard 1). Jede Gruppe hat ein eigenes Budget, Kontext und Vorgaben können mehrfach übertragen werden. Vier Gruppen bedeuten bis zu acht Anfragen. Zusammenhängende Änderungen besser gemeinsam prüfen. Fällt eine Gruppe aus, bleibt der Bericht mit den erfolgreichen Ergebnissen erhalten, Exit-Code 2.
+- Wiederkehrende Fehlalarme als konkrete Projektverträge mit Gegenbeispiel in der geprüften `ORDNUNG.md` festhalten und einen Regressionstest ergänzen. Das Modell ändert keine Regeln selbst.
+
+Mit `[[review_note]]` in der vertrauenswürdigen TOML lassen sich Erkenntnisse auf Dateigruppen beschränken. Die Notiz ergänzt beide KI-Anfragen, wenn mindestens eine Datei zur Vorgabe passt. Sie unterliegt denselben Filtern und Budgets wie andere Standards und unterdrückt keine Befunde automatisch.
+
+```toml
+[[review_note]]
+files = "src/checkout/**"
+contract = "Im Checkout gilt der Betrag nach Rabatt: 51 EUR minus 2 EUR liegen unter der Versandfreigrenze von 50 EUR."
+```
 
 ### GitHub und GitLab
 
@@ -108,6 +135,12 @@ Für GitHub-gehostete Linux-Runner enthält das Repository auch eine [Composite 
 Die Action baut den Reviewer aus dem festgelegten Commit statt aus dem zu prüfenden Code. Der Checkout des Zielprojekts muss vorher mit `fetch-depth: 0` erfolgen.
 
 ## Fehler reproduzieren und Fix prüfen
+
+Ein vertrauenswürdiger Test mit `rules = ["ai.missing-await"]` wird bei gleicher Regel und passendem Dateipfad bevorzugt am KI-Befund angezeigt. Nur geänderte Pfade bestimmen die automatische Testauswahl, keine Modellantwort. Auch die passende Regel beweist noch keinen ursächlichen Zusammenhang.
+
+Die Testauswahl berücksichtigt auch Löschungen, Umbenennungen und Konfigurationsdateien, unabhängig von den Ausschlüssen der statischen Prüfung. Mit `--require-tests` (Action: `require-tests: 'true'`, GitLab: `ORDNUNG_REQUIRE_TESTS=true`) führt ein Plan ohne Treffer zu Exit-Code 2. Mindestens ein Treffer bedeutet nicht, dass jede Änderung abgedeckt ist.
+
+Mit `ordnung check --base origin/main --llm --test-plan /trusted/tests` kombiniert Ordnung die KI-Gegenprüfung mit einer automatischen Auswahl vertrauenswürdiger Tests. [Beispiele für API und Browser](examples/e2e/README.md). Bei einem neuen Commit erneut ausführen. Ein Test zur gleichen Datei belegt nicht automatisch die Ursache eines KI-Befunds. Modellantworten werden niemals als Testskripte ausgeführt. In geschützten CI-Jobs gibt es dafür die Action-Eingaben `llm-config` und `test-plan` bzw. `ORDNUNG_LLM_CONFIG` und `ORDNUNG_TEST_PLAN` im GitLab-Beispiel. Zugangsdaten und Ausführung fremden Codes auf getrennten Runnern halten.
 
 `--repro` führt **denselben vertrauenswürdigen Regressionstest** gegen den gemeinsamen Vorfahren von Basis und HEAD sowie gegen HEAD aus. Verwende als Basis einen Stand, der den Fehler bereits enthält, wenn du einen Fix prüfen willst. Nicht eingecheckte Änderungen zählen nicht. Für mehrere Tests `--repro` wiederholen.
 

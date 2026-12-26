@@ -19,6 +19,10 @@ automatically by `ordnung`.
   marker — are left untouched.
 - **One comment, no spam:** If the text is unchanged, there is no write access. New findings update
   the same comment; duplicate marker comments by the same bot are removed.
+- **AI review status:** A new AI finding can include `verification` as `confirmed`
+  or `unverified`. A second model judgment is not an executable test result.
+  Older reports without this field remain valid. Always publish a full review,
+  never a partial follow-up.
 - **Resolved after a fix:** If `ordnung` reports no findings (empty JSON array) with exit code `0`,
   the existing comment is marked as "resolved". If there is no comment yet, no empty "resolved"
   comment is created either.

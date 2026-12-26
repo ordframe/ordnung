@@ -109,6 +109,34 @@ pub fn merge_base(base: &str, head: &str) -> Result<String> {
 
 /// Generates a text diff for supported source files, ignoring diff attributes.
 pub fn diff(request: DiffRequest<'_>) -> Result<String> {
+    diff_with_paths(request, None)
+}
+
+/// Return paths touched since a previously reviewed commit on this PR.
+/// Rebases and unrelated checkpoints require a fresh full review instead.
+pub fn followup_paths(
+    base: &str,
+    previous: &str,
+    head: &str,
+) -> Result<std::collections::HashSet<String>> {
+    let previous = resolve_commit(previous, "Vorheriger Review-Stand")?;
+    let start = merge_base(base, head)?;
+    ensure!(
+        merge_base(&previous, head)? == previous && merge_base(&start, &previous)? == start,
+        "Vorheriger Review-Stand liegt nicht auf diesem PR. Vollständiges Review ohne --llm-since ausführen"
+    );
+    Ok(raw_changes(false, &[&previous, head])?
+        .into_iter()
+        .flat_map(|change| change.old.into_iter().chain(change.new))
+        .collect())
+}
+
+/// Keep raw paths for test selection before the source filter discards
+/// deletions, old rename paths, configuration files and other non-code changes.
+pub fn diff_with_paths(
+    request: DiffRequest<'_>,
+    paths: Option<&mut Vec<String>>,
+) -> Result<String> {
     let empty_tree = match request {
         DiffRequest::Worktree { head: None } | DiffRequest::Staged { head: None } => {
             Some(empty_tree()?)
@@ -134,6 +162,13 @@ pub fn diff(request: DiffRequest<'_>) -> Result<String> {
 
     let changes = raw_changes(cached, &revisions)?;
     let groups = relevant_path_groups(&changes);
+    if let Some(paths) = paths {
+        paths.extend(
+            changes
+                .into_iter()
+                .flat_map(|change| change.old.into_iter().chain(change.new)),
+        );
+    }
     if groups.is_empty() {
         return Ok(String::new());
     }

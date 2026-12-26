@@ -39,6 +39,15 @@ struct Raw {
     llm: LlmConfig,
     #[serde(default)]
     custom: Vec<Custom>,
+    #[serde(default)]
+    review_note: Vec<ReviewNote>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewNote {
+    files: String,
+    contract: String,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +67,7 @@ pub struct Config {
     pub llm: LlmConfig,
     pub excluded: GlobSet,
     custom: Vec<(Custom, GlobMatcher, Regex)>,
+    review_notes: Vec<(GlobMatcher, String)>,
 }
 
 // Read the target branch's policy without checking out or executing any PR files.
@@ -134,6 +144,19 @@ impl Config {
             let regex = Regex::new(&rule.pattern)?;
             custom.push((rule, glob, regex));
         }
+        ensure!(raw.review_note.len() <= 64, "Maximal 64 Review-Notizen");
+        let mut review_notes = Vec::new();
+        for note in raw.review_note {
+            ensure!(
+                !note.files.trim().is_empty()
+                    && note.files.len() <= 256
+                    && !note.contract.trim().is_empty()
+                    && note.contract.len() <= 1024,
+                "Review-Notiz benötigt files (1–256 Bytes) und contract (1–1024 Bytes)"
+            );
+            let matcher = Glob::new(&note.files)?.compile_matcher();
+            review_notes.push((matcher, note.contract));
+        }
         let mut standards = Standards {
             rules: raw.rules,
             ..Default::default()
@@ -161,7 +184,21 @@ impl Config {
             llm: raw.llm,
             excluded: excluded.build()?,
             custom,
+            review_notes,
         })
+    }
+
+    /// Only human-reviewed policy can teach the model a local contract.
+    /// Add each relevant note once, before normal redaction and budgeting.
+    pub fn review_standards(&self, files: &[FileDiff]) -> Standards {
+        let mut standards = self.standards.clone();
+        for (matcher, contract) in &self.review_notes {
+            if files.iter().any(|file| matcher.is_match(&file.path)) {
+                standards.instructions.push_str("\n- ");
+                standards.instructions.push_str(contract.trim());
+            }
+        }
+        standards
     }
 
     pub fn check_custom(&self, files: &[FileDiff], out: &mut Vec<Finding>) {
@@ -176,6 +213,8 @@ impl Config {
                         message: rule.message.clone(),
                         suggestion: rule.suggestion.clone(),
                         source: Source::Static,
+                        verification: None,
+                        test_notes_start: None,
                     });
                 }
             }

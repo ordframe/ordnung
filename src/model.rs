@@ -31,12 +31,19 @@ pub enum Severity {
     Warning,
     Error,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Static,
     Llm,
     Repro,
+}
+/// Model review status, not a claim that a test reproduced the finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AiVerification {
+    Confirmed,
+    Unverified,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
@@ -47,12 +54,37 @@ pub struct Finding {
     pub message: String,
     pub suggestion: Option<String>,
     pub source: Source,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<AiVerification>,
+    /// Boundary before trusted test annotations, never derived from model text.
+    #[serde(skip)]
+    pub test_notes_start: Option<usize>,
 }
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Standards {
     pub instructions: String,
     pub rules: BTreeMap<String, String>,
 }
+/// Optional provider reasoning effort for one LLM stage (`low`, `high` or
+/// `max`). Leaving a stage without a value keeps the provider default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    Low,
+    High,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::High => "high",
+            Self::Max => "max",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LlmConfig {
@@ -64,6 +96,18 @@ pub struct LlmConfig {
     pub timeout_seconds: u64,
     pub reasoning: bool,
     pub require_complete: bool,
+    /// Independently re-check candidates in a fresh request (default). With
+    /// `false`, a single request returns findings directly.
+    pub verify: bool,
+    pub verify_model: Option<String>,
+    /// Optional reasoning effort for the review request; `None` omits
+    /// `reasoning_effort` and keeps the provider default.
+    pub review_effort: Option<ReasoningEffort>,
+    /// Optional reasoning effort for the fresh verification request; `None`
+    /// omits `reasoning_effort` and keeps the provider default.
+    pub verify_effort: Option<ReasoningEffort>,
+    /// Opt-in byte budget for unchanged context excerpts; `0` sends none.
+    pub context_bytes: usize,
 }
 impl Default for LlmConfig {
     fn default() -> Self {
@@ -76,6 +120,11 @@ impl Default for LlmConfig {
             timeout_seconds: 30,
             reasoning: false,
             require_complete: false,
+            verify: true,
+            verify_model: None,
+            review_effort: None,
+            verify_effort: None,
+            context_bytes: 0,
         }
     }
 }

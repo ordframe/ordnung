@@ -158,6 +158,13 @@
     .error svg { fill: #ff591c; stroke: var(--ink); }
     .line, .rule { font: 13px/1.6 var(--mono); color: var(--muted); }
     .rule { display: block; margin-top: 6px; }
+    .verification {
+      font: bold 12px/1.6 var(--mono);
+      padding: 0 6px;
+      border: 1px solid currentColor;
+    }
+    .verification[data-verification="confirmed"] { color: var(--accent); }
+    .verification[data-verification="unverified"] { color: #9a3412; }
     .message { font-size: clamp(18px, 1.55vw, 23px); line-height: 1.35; letter-spacing: -.025em; font-weight: 600; }
     .message, .suggestion { white-space: pre-wrap; }
     .suggestion { margin-top: 12px; padding-left: 24px; position: relative; max-width: 78ch; }
@@ -293,7 +300,7 @@
   <template id="row">
     <article class="finding">
       <div class="details">
-        <div class="location"><span class="tag"></span><span class="line"></span></div>
+        <div class="location"><span class="tag"></span><span class="line"></span><span class="verification" hidden></span></div>
         <code class="rule"></code>
       </div>
       <div>
@@ -306,7 +313,7 @@
   <script>
     'use strict';
     const byId = id => document.getElementById(id);
-    const { findings, files, mode, warnings } = JSON.parse(byId('report-data').textContent);
+    const { findings, files, mode, warnings, incomplete } = JSON.parse(byId('report-data').textContent);
     const number = n => n.toLocaleString('de-DE');
     const countLabel = n => `${number(n)} ${n === 1 ? 'Befund' : 'Befunde'}`;
     byId('files').textContent = `${number(files)} ${files === 1 ? 'Datei' : 'Dateien'} geprüft`;
@@ -323,6 +330,10 @@
     const file = byId('file');
     const levels = [...document.querySelectorAll('[data-level]')];
     const labels = { error: 'Fehler', warning: 'Warnung', info: 'Hinweis' };
+    const verificationLabels = { confirmed: 'KI-Gegenprüfung bestätigt', unverified: 'KI ohne Gegenprüfung' };
+    const verificationLabel = f => f.source === 'llm'
+      && Object.prototype.hasOwnProperty.call(verificationLabels, f.verification || '')
+      ? verificationLabels[f.verification] : '';
     const icons = new Map();
     const paths = [...new Set(findings.map(f => f.path))].sort(new Intl.Collator('de', { numeric: true }).compare);
     for (const path of paths) {
@@ -332,7 +343,7 @@
     }
     const normalize = text => text.normalize('NFC').toLocaleLowerCase('de');
     const index = findings.map(f => normalize([
-      f.path, f.line, f.rule, labels[f.severity], f.message, f.suggestion
+      f.path, f.line, f.rule, labels[f.severity], f.message, f.suggestion, verificationLabel(f)
     ].join(' ')));
     let active = 'all';
     for (const button of levels) {
@@ -350,7 +361,15 @@
       tag.textContent = labels[f.severity];
       if (f.severity === 'error') tag.classList.add('error');
       tag.prepend(icons.get(f.severity).cloneNode(true));
-      row.querySelector('.line').textContent = f.source === 'repro' ? 'Testlauf' : `Zeile ${f.line}`;
+      const source = f.source === 'llm' ? 'KI · ' : '';
+      row.querySelector('.line').textContent = f.source === 'repro' ? 'Testlauf' : `${source}Zeile ${f.line}`;
+      const verification = verificationLabel(f);
+      if (verification) {
+        const badge = row.querySelector('.verification');
+        badge.textContent = verification;
+        badge.dataset.verification = f.verification;
+        badge.hidden = false;
+      }
       row.querySelector('.rule').textContent = f.rule;
       row.querySelector('.message').textContent = f.message;
       if (f.suggestion) {
@@ -421,8 +440,10 @@
       render();
     } else {
       byId('empty').hidden = false;
-      byId('empty-title').textContent = files ? 'Keine Befunde' : 'Keine Dateien geprüft';
-      byId('empty-help').textContent = !files
+      byId('empty-title').textContent = incomplete ? 'Prüfung unvollständig' : files ? 'Keine Befunde' : 'Keine Dateien geprüft';
+      byId('empty-help').textContent = incomplete
+        ? 'Der Prüflauf konnte nicht abgeschlossen werden. Ursache beheben und erneut prüfen.'
+        : !files
         ? 'Prüfe den angegebenen Pfad und die Regeln für ein- und ausgeschlossene Dateien.'
         : warnings.length
           ? 'Für die geprüften Dateien liegen keine Befunde vor. Beachte die Meldungen zum Prüflauf.'
