@@ -1,0 +1,5 @@
+/target
+/.env
+/review.html
+/review.json
+__pycache__/

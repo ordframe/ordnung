@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1240" height="400" viewBox="0 0 1240 400" role="img" aria-labelledby="titel beschreibung" xml:lang="en">
+  <title id="titel">ordnung – Code review in Rust</title>
+  <desc id="beschreibung">A silver check mark inside an O on ultramarine blue, beside the black ordnung wordmark.</desc>
+  <defs>
+    <path id="zeichen" d="M0 27 27 0H73L82 9 66.5 24.5 64 22H36L22 36V64L36 78H64L78 64V49L100 27V73L73 100H27L0 73Z
+      M27 54 37 44 46 53 87 12 97 22 46 73Z"/>
+    <linearGradient id="stahl" gradientUnits="userSpaceOnUse" x1="13" y1="0" x2="73" y2="104">
+      <stop stop-color="#9698a5"/>
+      <stop offset=".13" stop-color="#e6e5e2"/>
+      <stop offset=".225" stop-color="#ffffff"/>
+      <stop offset=".43" stop-color="#c1c2c8"/>
+      <stop offset=".53" stop-color="#a4a6b0"/>
+      <stop offset=".75" stop-color="#e8e7e4"/>
+      <stop offset=".84" stop-color="#fff"/>
+      <stop offset="1" stop-color="#a2a3ae"/>
+    </linearGradient>
+    <linearGradient id="kante" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".55" stop-color="#fafafa"/>
+      <stop offset="1" stop-color="#909198"/>
+    </linearGradient>
+    <linearGradient id="flanke" x1="0" y1="0" x2=".22" y2="1">
+      <stop stop-color="#777884"/>
+      <stop offset=".3" stop-color="#41414c"/>
+      <stop offset=".78" stop-color="#181926"/>
+      <stop offset="1" stop-color="#565868"/>
+    </linearGradient>
+    <linearGradient id="sockel">
+      <stop stop-color="#929398"/>
+      <stop offset=".075" stop-color="#5a5a64"/>
+      <stop offset=".48" stop-color="#30303c"/>
+      <stop offset=".93" stop-color="#6f6f7a"/>
+      <stop offset="1" stop-color="#464653"/>
+    </linearGradient>
+    <pattern id="schliff" width="11" height="2.7" patternUnits="userSpaceOnUse">
+      <path d="M0 .2H11M0 1.65H11" stroke="#fff" stroke-width=".27" opacity=".34"/>
+      <path d="M0 .6H11M0 2.35H11" stroke="#181837" stroke-width=".16" opacity=".27"/>
+    </pattern>
+    <path id="passer" d="M-8 0H8M0-8V8" fill="none" stroke="#fcf8f2" stroke-width="1.5"/>
+  </defs>
+  <path fill="#fcf8f2" d="M0 0H1240V400H0Z"/>
+  <path fill="#0006f4" d="M0 0H400V400H0Z"/>
+  <g opacity=".83">
+    <use xlink:href="#passer" x="30" y="30"/>
+    <use xlink:href="#passer" x="370" y="30"/>
+    <use xlink:href="#passer" x="370" y="370"/>
+    <use xlink:href="#passer" x="30" y="370"/>
+  </g>
+  <g transform="matrix(2.72 -.52 .42 2.48 38 92)">
+    <use xlink:href="#zeichen" x="4" y="13" fill="#00057f"/>
+    <use xlink:href="#zeichen" x="2" y="8" fill="#212231"/>
+    <path d="M0 73 27 100 29 108 2 81Z" fill="#747783"/>
+    <path d="M27 100H73L75 108H29Z" fill="url(#sockel)"/>
+    <path d="M73 100 100 73 102 81 75 108Z" fill="url(#flanke)"/>
+    <path d="M100 27V73L102 81V35Z" fill="url(#sockel)"/>
+    <path d="M22 36V64L24 72V44Z" fill="#383945"/>
+    <path d="M22 36 36 22 38 30 24 44Z" fill="url(#flanke)"/>
+    <path d="M36 22H64L66 30H38Z" fill="url(#sockel)"/>
+    <path d="M64 22 66.5 24.5 68.5 32.5 66 30Z" fill="#8a8b92"/>
+    <path d="M66.5 24.5 82 9 84 17 68.5 32.5Z" fill="url(#flanke)"/>
+    <path d="M27 54 46 73 48 81 29 62Z" fill="url(#sockel)"/>
+    <path d="M46 73 97 22 99 30 48 81Z" fill="url(#flanke)"/>
+    <use xlink:href="#zeichen" fill="url(#stahl)" stroke="url(#kante)" stroke-width=".78"/>
+    <use xlink:href="#zeichen" fill="url(#schliff)"/>
+  </g>
+  <g transform="translate(450 55) scale(1.434)" fill="#050505" fill-rule="evenodd">
+    <path d="M38 24C60 24 76 40 76 62S60 100 38 100 0 84 0 62 16 24 38 24ZM38 43C28 43 22 51 22 62S28 81 38 81 54 73 54 62 48 43 38 43Z"/>
+    <path d="M82 26H103V40C107 30 115 24 125.5 25V47C112 46 104 52 104 67V98H82Z"/>
+    <path d="M182 0H204V98H183V89C178 96 171 100 161 100 142 100 128 84 128 62S142 24 161 24C170 24 177 28 182 34ZM166.5 43C156.5 43 150 51 150 62S156.5 81 166.5 81 183 73 183 62 176.5 43 166.5 43Z"/>
+    <path d="M213 26H234V35C239 28 246 24 256 24 273 24 282 35 282 54V98H260V58C260 48 256 43 248 43 240 43 235 49 235 59V98H213Z"/>
+    <path d="M358 98H337V89C332 96 325 100 315 100 298 100 289 89 289 70V26H311V66C311 76 315 81 323 81 331 81 336 75 336 65V26H358Z"/>
+    <path d="M366 26H387V35C392 28 399 24 409 24 426 24 435 35 435 54V98H413V58C413 48 409 43 401 43 393 43 388 49 388 59V98H366Z"/>
+    <path d="M495 26H516V89C516 112 501 125 477 125 462 125 450 120 442 112L454 98C460 104 468 107 477 107 488 107 494 101 494 90V86C489 92 482 96 473 96 454 96 440 81 440 60S454 24 473 24C483 24 490 28 495 35ZM478.5 43C468.5 43 462 50 462 60S468.5 77 478.5 77 495 70 495 60 488.5 43 478.5 43Z"/>
+  </g>
+  <path stroke="#2c2c2c" stroke-width="2" d="M450 278H1190"/>
+  <text x="450" y="344" font-family="Inconsolata, Menlo, Consolas, monospace" font-size="38" font-weight="700" fill="#050505">Code review in Rust</text>
+  <path stroke="#0006f4" stroke-width="7" d="M1102 331H1136M1156 331H1190M1173 314V348"/>
+</svg>

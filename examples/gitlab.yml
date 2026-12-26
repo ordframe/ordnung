@@ -1,0 +1,89 @@
+# Consumer job examples for GitLab CI/CD.
+# Run on an isolated, ephemeral runner with a trusted, preinstalled `ordnung`
+# binary and without secrets. Never install ordnung from the merge request.
+#
+# The merge request job works for detached merge request pipelines as well as
+# merged results pipelines and merge trains:
+#   - --base is the merge base of the merge request; --head is the source
+#     branch head, never the synthetic merge commit checked out by the runner.
+#     Target-branch commits inside that merge commit are not MR changes.
+#   - --policy-ref is the trusted target-branch commit. Merged results and
+#     merge trains must provide CI_MERGE_REQUEST_SOURCE_BRANCH_SHA and
+#     CI_MERGE_REQUEST_TARGET_BRANCH_SHA; if either is missing the job exits 2
+#     instead of falling back to the synthetic merge commit.
+#   - Detached MR pipelines fall back to CI_COMMIT_SHA (the source branch head)
+#     and to the merge base for the policy. Optionally configure the protected
+#     CI/CD variable ORDNUNG_POLICY_REF as a trusted commit SHA of the target
+#     branch (maintainers only) to apply the current target policy there too.
+ordnung:
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    # Full history is required for merge base, source head and target policy.
+    GIT_DEPTH: "0"
+    GIT_SUBMODULE_STRATEGY: none
+  script:
+    - |
+      set -euo pipefail
+      base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
+      if [[ -z "$base" ]]; then
+        echo "ordnung: CI_MERGE_REQUEST_DIFF_BASE_SHA fehlt" >&2
+        exit 2
+      fi
+      event="${CI_MERGE_REQUEST_EVENT_TYPE:-detached}"
+      case "$event" in
+        merged_result|merge_train)
+          head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-}"
+          policy="${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}"
+          if [[ -z "$head" || -z "$policy" ]]; then
+            echo "ordnung: $event benötigt CI_MERGE_REQUEST_SOURCE_BRANCH_SHA und CI_MERGE_REQUEST_TARGET_BRANCH_SHA" >&2
+            exit 2
+          fi
+          ;;
+        detached)
+          head="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+          policy="${ORDNUNG_POLICY_REF:-${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$base}}"
+          ;;
+        *)
+          echo "ordnung: unbekannter CI_MERGE_REQUEST_EVENT_TYPE: $event" >&2
+          exit 2
+          ;;
+      esac
+      # The checkout is untrusted: a tracked symlink at the report path must
+      # never redirect the write into another file.
+      rm -f -- gl-code-quality-report.json
+      ordnung check --base "$base" --head "$head" --policy-ref "$policy" --format gitlab --output gl-code-quality-report.json
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+
+# Comparison baseline for the target branch so GitLab can show merge request
+# findings as new in the Code Quality widget. ordnung only reports added lines,
+# so the merge request report never lists unchanged legacy findings. A
+# full-tree report here would make GitLab mark all of those old findings as
+# "fixed" in every merge request. The explicitly empty report is the correct
+# baseline for diff-only reports. It is non-blocking because it only supports
+# the comparison display and never gates the target branch.
+ordnung-baseline:
+  stage: test
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  variables:
+    GIT_SUBMODULE_STRATEGY: none
+  script:
+    - |
+      set -euo pipefail
+      # The checkout is untrusted: never write through a tracked symlink.
+      rm -f -- gl-code-quality-report.json
+      printf '[]\n' > gl-code-quality-report.json
+  allow_failure: true
+  artifacts:
+    when: always
+    reports:
+      codequality: gl-code-quality-report.json
+
+# Alternatives using an existing diff file or stdin:
+#   ordnung check --diff ordnung.diff --format gitlab --output gl-code-quality-report.json
+#   ordnung check --diff - --format gitlab --output gl-code-quality-report.json < ordnung.diff

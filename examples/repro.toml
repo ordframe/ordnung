@@ -1,0 +1,18 @@
+# Außerhalb des Ziel-Repositories speichern. Beispiel: add(0, 0) darf nicht null liefern.
+id = "add-zero"
+path = "src/calc.js"
+image = "node@sha256:REPLACE_WITH_LOCAL_IMAGE_DIGEST"
+timeout_seconds = 20
+script = '''
+observed=$(node <<'JS'
+const { add } = require('./src/calc.js');
+const result = add(0, 0);
+process.stdout.write(JSON.stringify(result));
+JS
+) || exit 1
+case "$observed" in
+  null) echo 'ORDNUNG:FAIL'; exit 42 ;;
+  0)    echo 'ORDNUNG:PASS' ;;
+  *)    exit 1 ;;
+esac
+'''

@@ -1,0 +1,50 @@
+# Consumer workflow example for GitHub Actions.
+# Requires a trusted, preinstalled `ordnung` binary on the runner.
+name: Ordnung
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ordnung:
+    # Use an isolated, ephemeral runner image with ordnung installed.
+    # Do not run pull requests from forks on persistent self-hosted runners.
+    runs-on: ordnung-linux
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository with full history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Full history is needed for the merge base, PR head and base policy.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The default pull_request checkout is a synthetic merge commit of the
+      # target branch and the PR head. Compare only the PR head against its
+      # merge base with the target branch, so target-branch commits that are
+      # part of the merge commit never show up as PR findings.
+      # --base also takes the trusted policy (.ordnung.toml and ORDNUNG.md)
+      # from the target branch commit, never from the PR.
+      - name: Run Ordnung
+        env:
+          # Passed through env, never interpolated directly into the shell script.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: ordnung check --base "$BASE_SHA" --head "$HEAD_SHA" --format github
+
+      # Composite action alternative: pin this repository to a commit SHA
+      # instead of a branch or tag.
+      # - uses: ordframe/ordnung@COMMIT_SHA
+      #   with:
+      #     base: ${{ github.event.pull_request.base.sha }}
+      #     head: ${{ github.event.pull_request.head.sha }}
+      #     fail-on: error
+
+      # Alternatives using an existing diff file or stdin:
+      #   ordnung check --diff ordnung.diff --format github
+      #   ordnung check --diff - --format github < ordnung.diff
+      # For example:
+      #   git diff --no-color "$BASE_SHA"...HEAD | ordnung check --diff - --format github

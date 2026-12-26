@@ -1,0 +1,26 @@
+fail_on = "error"
+standards_file = "ORDNUNG.md"
+exclude = ["**/node_modules/**", "**/vendor/**", "**/target/**", "**/dist/**", "**/*.min.js"]
+
+[rules]
+# off | info | warning | error
+"rust.no-unwrap" = "warning"
+"ts.no-explicit-any" = "warning"
+
+[llm]
+base_url = "https://api.openai.com/v1"
+model = "gpt-4.1-nano"
+api_key_env = "ORDNUNG_API_KEY"
+max_input_bytes = 24000
+max_output_tokens = 1200
+timeout_seconds = 30
+# Bei gekürzter Eingabe oder unvollständiger Antwort mit Exit-Code 2 abbrechen.
+require_complete = false
+
+# [[custom]]
+# id = "team.no-sleep"
+# files = "**/*.rs"
+# pattern = 'thread::sleep\('
+# severity = "warning"
+# message = "Blockierende Wartezeit im Async-Code prüfen."
+# suggestion = "In Tokio-Tasks tokio::time::sleep verwenden."

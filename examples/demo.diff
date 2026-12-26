@@ -1,0 +1,33 @@
+diff --git a/src/users.ts b/src/users.ts
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -12,3 +12,4 @@
+ export function displayName(user: User) {
+-  return user.name
++  console.log(user)
++  return (user as any).name
+ }
+diff --git a/web/cart.js b/web/cart.js
+--- a/web/cart.js
++++ b/web/cart.js
+@@ -21,2 +21,4 @@
+ function updateCart(cart) {
++  debugger;
++  if (cart.items == 0) return;
+ }
+diff --git a/src/import.rs b/src/import.rs
+--- a/src/import.rs
++++ b/src/import.rs
+@@ -8,2 +8,4 @@
+ fn load(path: &str) {
++    let data = std::fs::read_to_string(path).unwrap();
++    dbg!(data);
+ }
+diff --git a/app/Order.php b/app/Order.php
+--- a/app/Order.php
++++ b/app/Order.php
+@@ -41,2 +41,4 @@
+ function isPaid($status) {
++    var_dump($status);
++    return $status == 1;
+ }

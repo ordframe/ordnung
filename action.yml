@@ -1,0 +1,44 @@
+name: ordnung
+description: Prüft neue Zeilen in TypeScript, JavaScript, Rust und PHP
+inputs:
+  base:
+    description: Git-Referenz des Zielbranches oder Basis-SHA
+    required: true
+  head:
+    description: Optionaler Commit-SHA des PR-Heads, gegen den Merge-Base und Policy geprüft werden
+    default: ''
+  policy-ref:
+    description: Optionaler vertrauenswürdiger Commit-SHA für .ordnung.toml und ORDNUNG.md (Standard und nur zusammen mit base)
+    default: ''
+  fail-on:
+    description: info, warning oder error
+    default: error
+  repro:
+    description: Optionaler absoluter Pfad zur vertrauenswürdigen Testdefinition außerhalb des Checkouts
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Build ordnung
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: cargo build --locked --release --target-dir "$RUNNER_TEMP/ordnung-build"
+    - name: Review
+      shell: bash
+      env:
+        BASE_SHA: ${{ inputs.base }}
+        HEAD_SHA: ${{ inputs.head }}
+        POLICY_REF: ${{ inputs.policy-ref }}
+        LEVEL: ${{ inputs.fail-on }}
+        REPRO: ${{ inputs.repro }}
+      run: |
+        set -eo pipefail
+        if [[ -z "${BASE_SHA:-}" ]]; then
+          echo "ordnung: base input is required" >&2
+          exit 2
+        fi
+        extra=()
+        if [[ -n "${HEAD_SHA:-}" ]]; then extra+=(--head "$HEAD_SHA"); fi
+        if [[ -n "${POLICY_REF:-}" ]]; then extra+=(--policy-ref "$POLICY_REF"); fi
+        if [[ -n "${REPRO:-}" ]]; then extra+=(--repro "$REPRO"); fi
+        "$RUNNER_TEMP/ordnung-build/release/ordnung" check --base "$BASE_SHA" --format github --fail-on "$LEVEL" "${extra[@]}"

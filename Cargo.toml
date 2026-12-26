@@ -1,0 +1,29 @@
+[package]
+name = "ordnung"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Diff-based code review for TypeScript, JavaScript, Rust and PHP"
+license = "MIT"
+repository = "https://github.com/ordframe/ordnung"
+readme = "README.md"
+keywords = ["code-review", "git", "lint", "github", "gitlab"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+globset = "0.4.22"
+oxc_allocator = "=0.152.0"
+oxc_ast = "=0.152.0"
+oxc_ast_visit = "=0.152.0"
+oxc_parser = { version = "=0.152.0", default-features = false }
+oxc_span = "=0.152.0"
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+tar = { version = "0.4.47", default-features = false }
+toml = "1.2.3"
+ureq = { version = "3.6.0", features = ["json"] }
