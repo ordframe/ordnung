@@ -162,6 +162,10 @@ impl Config {
             ..Default::default()
         };
         if ai {
+            ensure!(
+                !raw.llm.require_evidence || raw.llm.verify,
+                "llm.require_evidence setzt llm.verify = true voraus"
+            );
             let guide = file
                 .parent()
                 .unwrap_or(Path::new("."))

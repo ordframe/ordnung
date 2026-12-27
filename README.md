@@ -213,6 +213,20 @@ not switch the output limit to `max_completion_tokens`. Reserve room for
 reasoning tokens and monitor latency and cost. The API example is separate
 from the [OpenCode Go benchmark](benchmarks/), which uses model variants.
 
+For stricter verification set `[llm]` options `verify = true`,
+`require_complete = true` and `require_evidence = true`. Each confirmed
+primary finding then needs a structured `evidence` object describing the
+trigger, contract, impact and counterargument. A missing required object
+fails the review (exit 2). The fields are not published. This checks the
+form of the model's justification, not its truth; use regression tests to
+check the behavior. The evidence requirement is off by default.
+
+Evidence needs more output space, especially with several findings. Set
+`verify_max_output_tokens = 4800`, for example, to raise only the verifier's
+limit. Otherwise it inherits `max_output_tokens`. A higher limit can
+increase cost. With evidence required, a missing verdict fails the review
+even if `require_complete` is off.
+
 - **Second model:** Set `verify_model` in `[llm]` to use a different model served by the **same endpoint**, with the same credentials and request settings. For example, on a compatible DeepSeek endpoint use `model = "deepseek-flash"` and `verify_model = "deepseek-v4-pro"`. Omit the latter to reuse the first model. A verifier may reject speculation or mark duplicate explanations of a single failure. JSON labels AI findings with `verification: "confirmed"` or `"unverified"` (one pass). Neither value means a test reproduced the bug.
 - **Fast follow-up:** `ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"` limits AI review to PR files touched since a previously reviewed ancestor. It still examines all current PR additions in those files. Static checks and trusted tests retain the full scope. No previous results are loaded. Context may still include unchanged callers. After a rebase use a full review. **Never use a follow-up to replace a full PR comment, close findings, or approve a merge.**
 - **Independent work:** `--llm-jobs 2` splits files in diff order into two concurrent groups (1–4, default 1). Each group has separate input and output limits; context and instructions may be repeated. Four groups can make eight requests. This can miss cross-group interactions, so keep one group for interdependent changes. Failure in any group returns exit 2 without dropping completed groups.

@@ -576,6 +576,7 @@ export const subtotal = () => lineTotal(30, 2);
         self.requests = []
         self.models = []
         self.efforts = []
+        self.output_limits = []
         test = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -587,6 +588,7 @@ export const subtotal = () => lineTotal(30, 2);
                 text = data["messages"][-1]["content"]
                 test.models.append(data["model"])
                 test.efforts.append(data.get("reasoning_effort"))
+                test.output_limits.append(data.get("max_tokens", data.get("max_completion_tokens")))
                 test.requests.append(text)
                 response = test.reply(text)
                 output = json.dumps({"choices": [{"message": {"content": json.dumps(response)},
@@ -726,6 +728,36 @@ export const subtotal = () => lineTotal(30, 2);
         self.assertEqual(self.ai_check(head, "--llm-jobs", "5").returncode, 2)
         self.assertEqual(len(self.models), 3)
 
+    def test_evidence_contract_never_publishes_private_verifier_fields(self):
+        self.config.write_text(self.config.read_text() + 'require_evidence = true\n')
+        original = self.reply
+        missing = self.ai_check(self.broken)
+        self.assertEqual(missing.returncode, 2, missing.stderr)
+        self.assertNotIn("ai.wrong-total", missing.stdout)
+
+        def respond(text):
+            payload = original(text)
+            if "verdicts" in payload:
+                payload["verdicts"][0]["evidence"] = {
+                    "trigger": "lineTotal(30, 2) mit zwei Artikeln zum Preis von je 30.",
+                    "contract": "Der Warenkorb berechnet Stückpreis mal Menge.",
+                    "impact": "Die Rechnung enthält 32 statt 60 für die Position.",
+                    "counterargument": "PRIVATE_VERIFIER_NOTE: Die Menge ist kein Preisaufschlag.",
+                }
+            return payload
+
+        self.reply = respond
+        valid = self.ai_check(self.broken, "--fail-on", "error")
+        self.assertEqual(valid.returncode, 1, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout)[0]["verification"], "confirmed")
+        self.assertNotIn("PRIVATE_VERIFIER_NOTE", valid.stdout + valid.stderr)
+        self.assertEqual(len(self.requests), 4)
+        self.config.write_text(self.config.read_text() + 'verify = false\n')
+        invalid = self.ai_check(self.fixed)
+        self.assertEqual(invalid.returncode, 2, invalid.stderr)
+        self.assertIn("require_evidence", invalid.stderr)
+        self.assertEqual(len(self.requests), 4)
+
     def test_strict_parallel_budget_is_checked_before_network(self):
         self.repo.git("restore", "src/cart.ts")
         # Isolate the per-group byte budget, not the context search or AST.
@@ -737,6 +769,24 @@ export const subtotal = () => lineTotal(30, 2);
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertIn("keine Daten gesendet", run.stderr)
         self.assertEqual(self.requests, [])
+        self.config.write_text(self.config.read_text().replace(
+            "require_complete = true", "require_complete = false\nrequire_evidence = true"))
+        run = self.ai_check(head, "--llm-jobs", "2")
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("keine Daten gesendet", run.stderr)
+        self.assertEqual(self.requests, [])
+
+    def test_evidence_without_complete_mode_rejects_missing_verdict(self):
+        config = self.config.read_text().replace("require_complete = true", "require_complete = false")
+        self.config.write_text(config + "require_evidence = true\nmax_output_tokens = 1400\n"
+                               "verify_max_output_tokens = 4800\n")
+        original = self.reply
+        self.reply = lambda text: ({"verdicts": []} if "candidates" in json.loads(text)
+                                   else original(text))
+        run = self.ai_check(self.broken)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertEqual(self.output_limits, [1400, 4800])
+        self.assertNotIn("ai.wrong-total", run.stdout)
 
     def test_merge_duplicates_keeps_severity_and_distinct_same_line_bugs(self):
         template = self.reply("price + quantity")["findings"][0]

@@ -23,6 +23,11 @@ verify = true
 # Ohne Angabe bleibt der Providerdefault unverändert.
 # review_effort = "high"
 # verify_effort = "max"
+# Auslöser, Vertrag, Folge und Gegenargument bei Bestätigung verlangen.
+# Nur mit verify = true. Fehlende Belege führen zu Exit-Code 2.
+# require_evidence = true
+# Optional mehr Ausgabetokens nur für die Gegenprüfung erlauben.
+# verify_max_output_tokens = 4800
 # Optionales Budget für unveränderte Kontextausschnitte in Bytes (0 = aus).
 context_bytes = 0
 # Bei gekürzter Eingabe oder unvollständiger Antwort mit Exit-Code 2 abbrechen.

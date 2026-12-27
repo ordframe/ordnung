@@ -28,7 +28,7 @@ pub fn run(
         .collect();
     // A strict first-pass budget failure must not send another group's
     // code first. Stage two cannot be sized until the candidates exist.
-    if config.llm.require_complete {
+    if llm::strict_verification(&config.llm) {
         for group in &groups {
             let standards = config.review_standards(group);
             if let Err(error) = llm::preflight(group, &standards, &config.llm, context) {

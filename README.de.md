@@ -92,6 +92,20 @@ statt einer festen Temperatur. `reasoning = true` ist ein separater
 API-Kompatibilitätsschalter, keine höhere Denkstufe. Bei höherem Aufwand
 genug Zeit und Ausgabetokens einplanen und Kosten beobachten.
 
+Für eine strengere Gegenprüfung unter `[llm]` die Optionen `verify`,
+`require_complete` und `require_evidence` auf `true` setzen. Dann muss das
+Modell für jeden bestätigten Hauptbefund Auslöser, verletzte Vorgabe,
+Auswirkung und Gegenargument strukturiert angeben. Fehlt der erforderliche
+Beleg, endet die Prüfung mit Exit-Code 2. Die Angaben werden nicht
+veröffentlicht. Ordnung prüft ihre Form, nicht ihren Wahrheitsgehalt.
+Regressionstests bleiben nötig. `require_evidence` ist standardmäßig aus.
+
+Bei mehreren Befunden brauchen die Belege mehr Platz. Mit
+`verify_max_output_tokens = 4800` lässt sich das Ausgabelimit nur für die
+Gegenprüfung erhöhen. Sonst gilt `max_output_tokens`. Ein höheres Limit
+kann mehr kosten. Bei aktiver Belegpflicht führt ein fehlendes Urteil
+auch ohne `require_complete` zum Abbruch.
+
 - `verify_model` unter `[llm]` wählt für die Gegenprüfung ein zweites Modell am selben Endpunkt mit denselben Zugangsdaten und Anfrageeinstellungen. Ohne diesen Eintrag wird dasselbe Modell erneut gefragt. Doppelte Erklärungen desselben Fehlers können zusammengefasst werden. Das JSON-Feld `verification` unterscheidet `confirmed` von `unverified` (ein Durchgang). Beides ist kein Testnachweis.
 - `ordnung check --base origin/main --head HEAD --llm --llm-since "$PREVIOUS_HEAD"` beschränkt die KI auf seit dem letzten geprüften Vorfahren angefasste PR-Dateien. Sie erhält alle aktuellen PR-Ergänzungen dieser Dateien und gegebenenfalls Kontext. Statische Checks und Testauswahl bleiben vollständig. Alte Befunde werden nicht übernommen. **Keine Folgeprüfung zum Schließen von Befunden oder als Merge-Freigabe verwenden.** Nach einem Rebase vollständig prüfen.
 - `--llm-jobs 2` verteilt Dateien in Diff-Reihenfolge auf zwei parallele Gruppen (1–4, Standard 1). Jede Gruppe hat ein eigenes Budget, Kontext und Vorgaben können mehrfach übertragen werden. Vier Gruppen bedeuten bis zu acht Anfragen. Zusammenhängende Änderungen besser gemeinsam prüfen. Fällt eine Gruppe aus, bleibt der Bericht mit den erfolgreichen Ergebnissen erhalten, Exit-Code 2.

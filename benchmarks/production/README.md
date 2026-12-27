@@ -1,5 +1,8 @@
 # Production-scenario AI-review benchmark suite
 
+See the [paired Flash effort trial](effort-trial.md) for measured results,
+timeouts and differences from the current webhook fixture.
+
 This directory is a separate, optional 16-pair benchmark for
 `ordnung check --llm`. It is independent of the 12-pair baseline in
 `benchmarks/cases.json` and the 10-pair suite in `benchmarks/hard/`; all case

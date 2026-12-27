@@ -93,12 +93,17 @@ pub struct LlmConfig {
     pub api_key_env: String,
     pub max_input_bytes: usize,
     pub max_output_tokens: u32,
+    /// Optional token cap only for the verification request; `None` uses
+    /// `max_output_tokens` for both stages as before.
+    pub verify_max_output_tokens: Option<u32>,
     pub timeout_seconds: u64,
     pub reasoning: bool,
     pub require_complete: bool,
     /// Independently re-check candidates in a fresh request (default). With
     /// `false`, a single request returns findings directly.
     pub verify: bool,
+    /// Require structured evidence for confirmed primary findings.
+    pub require_evidence: bool,
     pub verify_model: Option<String>,
     /// Optional reasoning effort for the review request; `None` omits
     /// `reasoning_effort` and keeps the provider default.
@@ -117,10 +122,12 @@ impl Default for LlmConfig {
             api_key_env: "ORDNUNG_API_KEY".into(),
             max_input_bytes: 24000,
             max_output_tokens: 1200,
+            verify_max_output_tokens: None,
             timeout_seconds: 30,
             reasoning: false,
             require_complete: false,
             verify: true,
+            require_evidence: false,
             verify_model: None,
             review_effort: None,
             verify_effort: None,
